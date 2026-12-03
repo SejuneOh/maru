@@ -641,6 +641,8 @@ export const ko = {
       },
       commentBefore: "님이 ",
       commentAfter: "에 댓글",
+      more: (n: number) => `${n}건 더보기`,
+      less: "접기",
     },
   },
 
