@@ -735,6 +735,18 @@ export const en: Dict = {
     filtered: (n: number) => `${n} matching`,
     all: (n: number) => `${n} total`,
     more: (n: number) => `Show ${n} more`,
+    dropHere: "Drop here",
+    collapseDone: "Collapse done cards",
+    expandDone: "Expand done cards",
+    doneFolded: (n: number) => `${n} done ${n === 1 ? "card" : "cards"} hidden`,
+    sort: {
+      label: "Sort",
+      group: "Card order in columns",
+      default: "Default",
+      defaultHint: "Higher priority first, then most recently changed",
+      number: "Number",
+      updated: "Recently changed",
+    },
     presets: {
       label: "Quick views",
       mine: "Mine",

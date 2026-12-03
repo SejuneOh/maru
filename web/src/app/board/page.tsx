@@ -2,21 +2,68 @@
 
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BoardSkeleton, ErrorBox } from "@/components/Feedback";
+import { ErrorBox } from "@/components/Feedback";
 import { FilterBar } from "@/components/FilterBar";
 import { FilterChips } from "@/components/FilterChips";
 import { FilterPresets } from "@/components/FilterPresets";
-import { StatusColumns } from "@/components/StatusColumns";
-import { PageHeader } from "@/components/ui";
+import { StatusColumns, boardCols } from "@/components/StatusColumns";
+import { Dot, PageHeader } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { useEditedIssues } from "@/lib/boardEdits";
 import { FILTER_KEYS, NO_FILTERS, applyFilters, hasFilters, issuesQuery, readFilters } from "@/lib/filters";
 import { useT } from "@/lib/i18n";
-import { STATUS_ORDER } from "@/lib/labels";
+import { COLUMN_SORTS, type ColumnSort, STATUS_DOT, STATUS_ORDER } from "@/lib/labels";
+import { useLocalPref } from "@/lib/localPref";
 import { useMe } from "@/lib/me";
-import type { BoardIssue, Member, Project, SprintList } from "@/lib/types";
+import type { BoardIssue, Member, Project, SprintList, Status } from "@/lib/types";
 
 const VIEW_KEY = "maru:boardView";
+const SORT_KEY = "maru:boardSort";
+
+/** While the issues load: the column heads right away and one muted line, no placeholder cards. */
+function BoardLoading({ statuses }: { statuses: Status[] }) {
+  const t = useT();
+  return (
+    <div className="@container" role="status" aria-busy>
+      <div className={`grid grid-cols-1 items-start gap-x-4 gap-y-2 ${boardCols(statuses.length)}`}>
+        {statuses.map((status) => (
+          <p key={status} aria-hidden className="flex min-h-7 items-center gap-2 px-1 text-ui font-semibold text-ink">
+            <Dot className={STATUS_DOT[status]} />
+            {t.status[status]}
+          </p>
+        ))}
+      </div>
+      <p className="mt-2 px-1 text-small text-muted">{t.common.loading}…</p>
+    </div>
+  );
+}
+
+/** Card order inside the columns, for the whole board at once. */
+function SortControl({ value, onChange }: { value: ColumnSort; onChange: (v: ColumnSort) => void }) {
+  const t = useT();
+  const s = t.board.sort;
+  const label: Record<ColumnSort, string> = { default: s.default, number: s.number, updated: s.updated };
+  return (
+    <div className="flex items-center gap-2">
+      <span aria-hidden className="text-small text-muted">
+        {s.label}
+      </span>
+      <div role="group" aria-label={s.group} className="seg">
+        {COLUMN_SORTS.map((key) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={value === key}
+            title={key === "default" ? s.defaultHint : undefined}
+            onClick={() => onChange(key)}
+          >
+            {label[key]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function BoardPage() {
   const params = useSearchParams();
@@ -26,6 +73,7 @@ export default function BoardPage() {
   const t = useT();
   const bt = t.board;
   const myLogin = me.data?.member.githubLogin ?? null;
+  const [sort, setSort] = useLocalPref<ColumnSort>(SORT_KEY, "default", COLUMN_SORTS);
 
   // Default and remember: a bare /board (nav click) restores the last view, or opens "mine" the first time.
   // "Show all" and "clear" go to ?view=all, never a bare URL, so clearing never bounces back to a stored view.
@@ -87,6 +135,7 @@ export default function BoardPage() {
     sprint: (id: string) => issues.data?.find((i) => i.sprint?.id === id)?.sprint?.name,
   };
 
+  const statuses = filters.statuses.length ? filters.statuses : STATUS_ORDER;
   const fact = filtered == null ? bt.meta : hasFilters(filters) ? bt.filtered(filtered.length) : bt.all(filtered.length);
 
   const header = (
@@ -106,11 +155,14 @@ export default function BoardPage() {
   return (
     <div className="flex flex-col gap-4">
       {header}
-      <FilterPresets
-        filters={filters}
-        myLogin={myLogin}
-        activeSprintId={sprints.data?.current[0]?.id ?? null}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <FilterPresets
+          filters={filters}
+          myLogin={myLogin}
+          activeSprintId={sprints.data?.current[0]?.id ?? null}
+        />
+        <SortControl value={sort} onChange={setSort} />
+      </div>
       <FilterBar
         filters={filters}
         projects={projects.data ?? []}
@@ -128,17 +180,13 @@ export default function BoardPage() {
       />
       {filtered == null ? (
         <div className="mt-2">
-          <BoardSkeleton />
+          <BoardLoading statuses={statuses} />
         </div>
       ) : filtered.length === 0 ? (
         <p className="rounded-item border border-dashed border-rule-strong px-4 py-3 text-small text-muted">{bt.noMatch}</p>
       ) : (
         <div className="reveal mt-2 [animation-delay:30ms]">
-          <StatusColumns
-            scope="board"
-            issues={filtered}
-            statuses={filters.statuses.length ? filters.statuses : STATUS_ORDER}
-          />
+          <StatusColumns scope="board" issues={filtered} statuses={statuses} sort={sort} />
         </div>
       )}
     </div>

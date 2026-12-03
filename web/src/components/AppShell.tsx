@@ -249,6 +249,28 @@ function useTabFade() {
 }
 
 /**
+ * Publishes the sticky top bar's height as `--wb-topbar-h` on `<html>`, so things that stick under it
+ * (board column heads) sit right below it. The height changes with the tab row and the line height of the language.
+ */
+function useTopbarHeight() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const update = () => root.style.setProperty("--wb-topbar-h", `${el.offsetHeight}px`);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--wb-topbar-h");
+    };
+  }, []);
+  return ref;
+}
+
+/**
  * The app chrome. Only the sign-in gate renders it, once `/api/me` has succeeded.
  * From 1024px a full-height sidebar; below that a top bar with tabs that scroll on their own.
  */
@@ -275,6 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const newIssue = useCallback(() => startNew(), [startNew]);
   useShortcuts(openSearch, newIssue);
   const tabsRef = useTabFade();
+  const headerRef = useTopbarHeight();
   const narrow = useNarrow();
   const [tokenAlert, setTokenAlert] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
@@ -362,7 +385,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 border-b border-rule bg-(--wb-topbar) px-4 backdrop-blur-md backdrop-saturate-150 min-[640px]:px-6 min-[1024px]:px-10">
+        <header ref={headerRef} className="sticky top-0 z-20 border-b border-rule bg-(--wb-topbar) px-4 backdrop-blur-md backdrop-saturate-150 min-[640px]:px-6 min-[1024px]:px-10">
           <div ref={barRef} className="flex h-14 items-center gap-3 min-[1024px]:h-[60px]">
             <Link href="/" className={`flex min-w-0 items-center gap-2.5 min-[1024px]:hidden ${searchOpen ? "max-[639px]:hidden" : ""}`}>
               <OrgMark org={org} size="sm" />

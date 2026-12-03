@@ -745,6 +745,18 @@ export const ko = {
     filtered: (n: number) => `조건에 맞는 일 ${n}건`,
     all: (n: number) => `전체 ${n}건`,
     more: (n: number) => `${n}건 더보기`,
+    dropHere: "여기에 놓기",
+    collapseDone: "완료 카드 접기",
+    expandDone: "완료 카드 펼치기",
+    doneFolded: (n: number) => `완료 ${n}건 접어 둠`,
+    sort: {
+      label: "정렬",
+      group: "열 안의 카드 순서",
+      default: "기본",
+      defaultHint: "우선순위가 높은 일, 그다음 최근에 바뀐 일부터",
+      number: "번호",
+      updated: "최근 변경",
+    },
     presets: {
       label: "빠른 보기",
       mine: "내 것만",

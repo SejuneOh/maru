@@ -137,6 +137,11 @@ export function knownIssue(id: string): BoardIssue | null {
   return i ? merge(i) : null;
 }
 
+/** Ids this session has moved (in flight or confirmed), so a capped column can still show a card we just dropped. */
+export function editedIds(): Set<string> {
+  return new Set<string>([...pending.keys(), ...confirmed.keys()]);
+}
+
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 function show(n: DistributiveOmit<Notice, "id">) {
