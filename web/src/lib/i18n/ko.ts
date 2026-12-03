@@ -526,7 +526,9 @@ export const ko = {
       sinceMonday: "월요일부터 센 값",
       doneTitle: "이번 주 완료한 일 보기",
       teamAria: "팀 전체 상태",
-      doneNote: "완료는 이번 주(월요일부터)",
+      doneNote: "막대는 지금 열린 일, 완료는 이번 주(월요일부터) 흐름",
+      openAria: (inReview: number, inProgress: number, todo: number) =>
+        `열린 일: 리뷰 중 ${inReview}, 진행 중 ${inProgress}, 할 일 ${todo}`,
     },
     attention: {
       title: "손봐야 할 일",
@@ -588,8 +590,17 @@ export const ko = {
       milestonesMore: (n: number) => `닫힌 마일스톤 ${n}개는 GitHub에서 볼 수 있습니다.`,
       milestonesAllClosed: "열린 마일스톤이 없습니다.",
       milestonesError: "마일스톤을 불러오지 못했습니다. 잠시 뒤 새로 고침해 보세요.",
+      caption: "프로젝트별 진행률, 열린 일, 열린 PR",
+      colProject: "프로젝트",
+      colProgress: "진행률",
+      colOpen: "열림",
+      colPrs: "PR",
+      openTitle: "할 일 + 진행 중 + 리뷰 중",
+      weeklyTeam: "한 주에 끝낸 일 (프로젝트 합계)",
     },
     sprint: {
+      title: "주기",
+      hint: "얼마나 남았나",
       daysLeft: (() => "일 남음") as (n: number) => string,
       dayOf: (day: number, total: number) => `${total}일 중 ${day}일째`,
       length: (total: number) => `${total}일 주기`,

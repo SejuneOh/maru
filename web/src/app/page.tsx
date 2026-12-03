@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment } from "react";
-import { RemainingTrend } from "@/components/Charts";
+import { RemainingTrend, WeeklyDone } from "@/components/Charts";
 import { Empty, ErrorBox, Loading } from "@/components/Feedback";
 import { useIssuePanel } from "@/components/useIssuePanel";
 import { ROW_ATTR } from "@/components/useShortcuts";
@@ -20,7 +20,7 @@ import {
   oldestWaitDays,
   sprintCalendar,
 } from "@/lib/overview";
-import type { ActivityKind, Milestone, Overview, OverviewIssueRef, Status } from "@/lib/types";
+import type { ActivityKind, DoneByWeek, Milestone, Overview, OverviewIssueRef, Status } from "@/lib/types";
 
 type O = Overview | null;
 
@@ -29,6 +29,7 @@ const row = { [ROW_ATTR]: "" };
 export default function OverviewPage() {
   const overview = useApi<Overview>("/api/overview");
   const me = useMe();
+  const settings = useSettings();
   const o = overview.data;
 
   if (overview.error && !o)
@@ -47,7 +48,8 @@ export default function OverviewPage() {
         {o && !isEmptyTeam(o) && <Stats o={o} />}
       </section>
 
-      {/* One column below 768px; a two-card row for projects and meetings up to 1439px; a 360px rail from 1440px. */}
+      {/* One column below 768px; a two-card row for projects and meetings up to 1439px; a 360px rail from 1440px.
+          The sprint card comes first: full width right under the stats up to 1439px, top of the rail from 1440px. */}
       <div className="mt-6 grid grid-cols-1 items-start gap-6 min-[768px]:grid-cols-2 min-[1440px]:grid-cols-[minmax(0,1fr)_360px]">
         <div className="contents min-[1440px]:flex min-[1440px]:min-w-0 min-[1440px]:flex-col min-[1440px]:gap-6">
           <section className="reveal order-1 col-span-full min-w-0 [animation-delay:30ms]" aria-labelledby="att">
@@ -61,6 +63,11 @@ export default function OverviewPage() {
           </section>
         </div>
         <div className="contents min-[1440px]:flex min-[1440px]:min-w-0 min-[1440px]:flex-col min-[1440px]:gap-6">
+          {settings.sprintsEnabled && o?.sprint && (
+            <section className="reveal order-0 col-span-full min-w-0 [animation-delay:30ms]" aria-labelledby="sprint">
+              <Sprint sprint={o.sprint} />
+            </section>
+          )}
           <section className="reveal order-3 min-w-0 [animation-delay:60ms]" aria-labelledby="proj">
             <Projects o={o} />
           </section>
@@ -191,11 +198,14 @@ function Stats({ o }: { o: Overview }) {
         ))}
       </div>
       <div className="flex flex-col gap-3 border-t border-rule px-5 pb-5 pt-4 max-[639px]:px-4" aria-label={st.teamAria}>
-        <ProgressBar counts={{ done: o.counts.doneThisWeek, inReview: o.counts.inReview, inProgress: o.counts.inProgress, todo }} />
+        {/* The bar is open work only; this week's done is a flow and stays out of it. */}
+        <ProgressBar
+          counts={{ done: 0, inReview: o.counts.inReview, inProgress: o.counts.inProgress, todo }}
+          label={st.openAria(o.counts.inReview, o.counts.inProgress, todo)}
+        />
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-small text-ink-soft">
           {(
             [
-              ["done", o.counts.doneThisWeek],
               ["in_review", o.counts.inReview],
               ["in_progress", o.counts.inProgress],
               ["todo", todo],
@@ -206,6 +216,10 @@ function Stats({ o }: { o: Overview }) {
               {t.status[s]} <b className="font-mono text-meta font-medium text-ink">{fmt.num(n)}</b>
             </span>
           ))}
+          <span className="inline-flex items-center gap-1.5 border-l border-rule pl-4">
+            <Dot className={STATUS_DOT.done} />
+            {st.doneThisWeek} <b className="font-mono text-meta font-medium text-ink">{fmt.num(o.counts.doneThisWeek)}</b>
+          </span>
           <span className="text-muted">{st.doneNote}</span>
         </div>
       </div>
@@ -535,7 +549,6 @@ function People({ o, myId }: { o: O; myId: number | null }) {
 /* 4. Projects, sprint, milestones ------------------------------------------------------------- */
 
 function Projects({ o }: { o: O }) {
-  const settings = useSettings();
   const t = useT();
   const fmt = useFormat();
   const pj = t.overview.projects;
@@ -555,6 +568,8 @@ function Projects({ o }: { o: O }) {
   );
   if (!o) return card(<Loading />);
 
+  const num = "py-3 text-right font-mono text-small font-medium";
+
   return card(
     <>
       {o.projects.length === 0 ? (
@@ -562,45 +577,96 @@ function Projects({ o }: { o: O }) {
           <Empty>{pj.empty}</Empty>
         </div>
       ) : (
-        <div>
-          {o.projects.map(({ project: p, byStatus, openPullRequests, latestNote }) => {
-            const total = byStatus.todo + byStatus.inProgress + byStatus.inReview + byStatus.done;
-            return (
-              <Link
-                key={p.id}
-                href={`/projects?project=${p.id}`}
-                className="relative block px-5 py-4 transition-colors duration-[120ms] ease-tool after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden hover:bg-hover focus-visible:-outline-offset-2"
-              >
-                <div className="mb-3 flex min-w-0 items-center gap-2">
-                  <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-mark" style={{ background: p.color ?? "var(--wb-muted)" }} />
-                  <span className="shrink-0 text-ui font-semibold">{p.name}</span>
-                  <span className={`truncate text-meta text-muted ${p.repositories.length ? "font-mono" : ""}`}>{p.repositories.join(" · ") || t.common.noRepos}</span>
-                  <span className="ml-auto shrink-0 font-mono text-small font-medium">{percent(byStatus.done, total)}%</span>
-                </div>
-                <ProgressBar counts={byStatus} />
-                <div className="mt-2.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-small text-muted">
-                  <span>
-                    {total > 0 ? (
-                      <>
-                        {pj.done} <b className="font-mono font-medium text-ink-soft">{byStatus.done}/{total}</b>
-                      </>
-                    ) : (
-                      pj.noIssues
-                    )}{" "}
-                    {pj.openPrs} <b className="font-mono font-medium text-ink-soft">{openPullRequests}</b>
-                  </span>
-                  <span>{latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}</span>
-                </div>
-              </Link>
-            );
-          })}
+        <div className="px-5">
+          <table className="w-full table-fixed border-collapse">
+            <caption className="sr-only">{pj.caption}</caption>
+            <colgroup>
+              <col />
+              <col className="w-[6.5rem]" />
+              <col className="w-12" />
+              <col className="w-10" />
+            </colgroup>
+            <thead>
+              <tr className="h-9 border-b border-rule text-meta text-muted">
+                <th scope="col" className="text-left font-normal">
+                  {pj.colProject}
+                </th>
+                <th scope="col" className="pl-3 text-left font-normal">
+                  {pj.colProgress}
+                </th>
+                <th scope="col" className="text-right font-normal" title={pj.openTitle}>
+                  {pj.colOpen}
+                </th>
+                <th scope="col" className="text-right font-normal">
+                  {pj.colPrs}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {o.projects.map(({ project: p, byStatus, openPullRequests, latestNote }) => {
+                const total = byStatus.todo + byStatus.inProgress + byStatus.inReview + byStatus.done;
+                const open = byStatus.todo + byStatus.inProgress + byStatus.inReview;
+                const pct = percent(byStatus.done, total);
+                return (
+                  <tr
+                    key={p.id}
+                    className="relative border-t border-rule transition-colors duration-[120ms] ease-tool first:border-t-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+                  >
+                    <td className="py-3">
+                      {/* The link's ::after covers the whole row, so every cell opens the project. */}
+                      <Link
+                        href={`/projects?project=${p.id}`}
+                        title={latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}
+                        className="flex min-w-0 items-center gap-2 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
+                      >
+                        <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-mark" style={{ background: p.color ?? "var(--wb-muted)" }} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-ui font-semibold">{p.name}</span>
+                          <span className={`block truncate text-meta text-muted ${p.repositories.length ? "font-mono" : ""}`}>
+                            {p.repositories.join(" · ") || t.common.noRepos}
+                          </span>
+                        </span>
+                      </Link>
+                    </td>
+                    <td className="py-3 pl-3">
+                      {total === 0 ? (
+                        <span className="text-small text-muted">{pj.noIssues}</span>
+                      ) : (
+                        <span className="flex items-center gap-2" title={progressLine(byStatus, t)}>
+                          <span className="bar min-w-0 flex-1" aria-hidden>
+                            {byStatus.done > 0 && <span className="bg-status-done" style={{ width: `${pct}%` }} />}
+                          </span>
+                          <span className="w-9 shrink-0 text-right font-mono text-small font-medium">{pct}%</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className={num}>{fmt.num(open)}</td>
+                    <td className={`${num} ${openPullRequests === 0 ? "text-muted" : ""}`}>{fmt.num(openPullRequests)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <TeamWeekly />
         </div>
       )}
 
-      {settings.sprintsEnabled && o.sprint && <Sprint sprint={o.sprint} />}
-
       <Milestones />
     </>,
+  );
+}
+
+/** Issues finished per week across all projects, summed from the per-project series. */
+function TeamWeekly() {
+  const { data, error } = useApi<DoneByWeek>("/api/projects/done-by-week");
+  const t = useT();
+  if (!data)
+    return error ? <p className="mt-3 border-t border-rule pb-4 pt-2.5 text-small text-muted">{t.projects.weeklyError}</p> : null;
+  const done = data.weeks.map((_, i) => data.projects.reduce((sum, p) => sum + (p.done[i] ?? 0), 0));
+  return (
+    <div className="pb-4">
+      <WeeklyDone weeks={data.weeks} done={done} title={t.overview.projects.weeklyTeam} />
+    </div>
   );
 }
 
@@ -711,54 +777,56 @@ function Sprint({ sprint }: { sprint: NonNullable<Overview["sprint"]> }) {
   const todayIndex = days.findIndex((d) => d.today);
   const s = sprint.byStatus;
   return (
-    <div className="border-t border-rule bg-canvas">
-      <Link
-        href={`/projects?sprint=${sprint.id}`}
-        className="block px-5 pb-4 pt-4 transition-colors duration-[120ms] ease-tool hover:bg-hover focus-visible:-outline-offset-2"
-      >
-        <div className="mb-2 flex items-baseline justify-between gap-2.5">
-          <div className="min-w-0">
-            <span className="text-ui font-semibold">{sprint.name}</span>{" "}
-            <span className="font-mono text-meta text-muted">
-              {sprint.startDate.slice(5).replace("-", ".")}–{sprint.endDate.slice(5).replace("-", ".")}
-            </span>
+    <Card id="sprint" title={sp.title} hint={sp.hint}>
+      <div className="bg-canvas">
+        <Link
+          href={`/projects?sprint=${sprint.id}`}
+          className="block px-5 pb-4 pt-4 transition-colors duration-[120ms] ease-tool hover:bg-hover focus-visible:-outline-offset-2"
+        >
+          <div className="mb-2 flex items-baseline justify-between gap-2.5">
+            <div className="min-w-0">
+              <span className="text-ui font-semibold">{sprint.name}</span>{" "}
+              <span className="font-mono text-meta text-muted">
+                {sprint.startDate.slice(5).replace("-", ".")}–{sprint.endDate.slice(5).replace("-", ".")}
+              </span>
+            </div>
+            <div className="whitespace-nowrap font-mono text-small font-medium">
+              {sprint.daysLeft}
+              <small className="ml-0.5 font-sans text-meta font-normal text-muted">{sp.daysLeft(sprint.daysLeft)}</small>
+            </div>
           </div>
-          <div className="whitespace-nowrap font-mono text-small font-medium">
-            {sprint.daysLeft}
-            <small className="ml-0.5 font-sans text-meta font-normal text-muted">{sp.daysLeft(sprint.daysLeft)}</small>
+          {days.length > 0 && (
+            <div
+              className="mb-2.5 grid gap-0.5"
+              style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}
+              role="img"
+              aria-label={todayIndex >= 0 ? sp.dayOf(todayIndex + 1, days.length) : sp.length(days.length)}
+            >
+              {days.map((d) => (
+                <i
+                  key={d.key}
+                  className={`h-2.5 rounded-[1px] ${d.today ? "bg-ink" : d.past ? "bg-muted opacity-60" : "bg-rule"} ${
+                    d.weekend && !d.today ? "!opacity-40" : ""
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+          <ProgressBar counts={s} />
+          <div className="mt-2.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-small text-muted">
+            <span>{progressLine(s, t)}</span>
+            <span>{sp.reviewAndProgress(s.inReview, s.inProgress)}</span>
           </div>
-        </div>
-        {days.length > 0 && (
-          <div
-            className="mb-2.5 grid gap-0.5"
-            style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}
-            role="img"
-            aria-label={todayIndex >= 0 ? sp.dayOf(todayIndex + 1, days.length) : sp.length(days.length)}
-          >
-            {days.map((d) => (
-              <i
-                key={d.key}
-                className={`h-2.5 rounded-[1px] ${d.today ? "bg-ink" : d.past ? "bg-muted opacity-60" : "bg-rule"} ${
-                  d.weekend && !d.today ? "!opacity-40" : ""
-                }`}
-              />
-            ))}
-          </div>
-        )}
-        <ProgressBar counts={s} />
-        <div className="mt-2.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-small text-muted">
-          <span>{progressLine(s, t)}</span>
-          <span>{sp.reviewAndProgress(s.inReview, s.inProgress)}</span>
-        </div>
-      </Link>
-      <RemainingTrend
-        name={sprint.name}
-        startDate={sprint.startDate}
-        endDate={sprint.endDate}
-        trend={sprint.trend}
-        showWeight={settings.sizeEnabled}
-      />
-    </div>
+        </Link>
+        <RemainingTrend
+          name={sprint.name}
+          startDate={sprint.startDate}
+          endDate={sprint.endDate}
+          trend={sprint.trend}
+          showWeight={settings.sizeEnabled}
+        />
+      </div>
+    </Card>
   );
 }
 
