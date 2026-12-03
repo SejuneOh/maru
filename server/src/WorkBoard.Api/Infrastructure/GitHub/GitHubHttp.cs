@@ -37,6 +37,7 @@ internal static class GitHubHttp
             HttpStatusCode.Unauthorized => GitHubSourceErrorKind.Unauthorized,
             HttpStatusCode.Forbidden => GitHubSourceErrorKind.Forbidden,
             HttpStatusCode.NotFound => GitHubSourceErrorKind.NotFound,
+            HttpStatusCode.UnprocessableEntity => GitHubSourceErrorKind.PaginationLimited,
             _ => GitHubSourceErrorKind.Unexpected,
         };
         throw new GitHubSourceException(kind, $"GitHub responded with {(int)code}.");
