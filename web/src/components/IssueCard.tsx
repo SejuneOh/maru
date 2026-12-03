@@ -36,7 +36,9 @@ export function IssueCard({ issue, showAssignee = true, showStatus = false, drag
   const hasMeta = issue.labels.length > 0 || issue.milestone !== null;
   const phase = useEditPhase(issue.id);
   const canDrag = useCanDrag() && dragScope !== undefined;
-  const lifted = useDragging()?.id === issue.id;
+  // Match the scope too: a card shared across swimlanes must dim only in the lane it is dragged from.
+  const dragging = useDragging();
+  const lifted = dragging?.id === issue.id && dragging.scope === dragScope;
   const drag = cardDragProps(issue.id, dragScope ?? "", issue.status, canDrag);
 
   // The GitHub link sits beside the card button, not inside it, so the card stays one click target.

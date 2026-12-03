@@ -53,6 +53,16 @@ export function readFilters(params: Params): BoardFilters {
   };
 }
 
+/** Board lanes from `?group=`. Not a filter: it never narrows the issues, and presets keep it. */
+export type BoardGroup = "none" | "person" | "project";
+export const BOARD_GROUPS: readonly BoardGroup[] = ["none", "person", "project"];
+export const GROUP_KEY = "group";
+
+export function readGroup(params: Params): BoardGroup {
+  const g = params.get(GROUP_KEY);
+  return g === "person" || g === "project" ? g : "none";
+}
+
 export function hasFilters(f: BoardFilters): boolean {
   return (
     f.statuses.length > 0 ||
