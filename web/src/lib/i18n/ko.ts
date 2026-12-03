@@ -527,6 +527,7 @@ export const ko = {
       doneTitle: "이번 주 완료한 일 보기",
       teamAria: "팀 전체 상태",
       doneNote: "막대는 지금 열린 일, 완료는 이번 주(월요일부터) 흐름",
+      noOpen: "지금 열린 일이 없습니다",
       openAria: (inReview: number, inProgress: number, todo: number) =>
         `열린 일: 리뷰 중 ${inReview}, 진행 중 ${inProgress}, 할 일 ${todo}`,
     },

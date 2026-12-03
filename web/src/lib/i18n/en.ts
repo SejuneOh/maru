@@ -518,6 +518,7 @@ export const en: Dict = {
       doneTitle: "Show issues done this week",
       teamAria: "Team status",
       doneNote: "The bar is open work; done is this week's flow (from Monday)",
+      noOpen: "No open work right now",
       openAria: (inReview, inProgress, todo) => `Open work: in review ${inReview}, in progress ${inProgress}, to do ${todo}`,
     },
     attention: {

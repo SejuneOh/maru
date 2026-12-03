@@ -199,10 +199,14 @@ function Stats({ o }: { o: Overview }) {
       </div>
       <div className="flex flex-col gap-3 border-t border-rule px-5 pb-5 pt-4 max-[639px]:px-4" aria-label={st.teamAria}>
         {/* The bar is open work only; this week's done is a flow and stays out of it. */}
-        <ProgressBar
-          counts={{ done: 0, inReview: o.counts.inReview, inProgress: o.counts.inProgress, todo }}
-          label={st.openAria(o.counts.inReview, o.counts.inProgress, todo)}
-        />
+        {o.counts.inReview + o.counts.inProgress + todo === 0 ? (
+          <p className="text-small text-muted">{st.noOpen}</p>
+        ) : (
+          <ProgressBar
+            counts={{ done: 0, inReview: o.counts.inReview, inProgress: o.counts.inProgress, todo }}
+            label={st.openAria(o.counts.inReview, o.counts.inProgress, todo)}
+          />
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-small text-ink-soft">
           {(
             [
@@ -665,7 +669,7 @@ function TeamWeekly() {
   const done = data.weeks.map((_, i) => data.projects.reduce((sum, p) => sum + (p.done[i] ?? 0), 0));
   return (
     <div className="pb-4">
-      <WeeklyDone weeks={data.weeks} done={done} title={t.overview.projects.weeklyTeam} />
+      <WeeklyDone weeks={data.weeks} done={done} title={t.overview.projects.weeklyTeam} hideThisWeek />
     </div>
   );
 }
