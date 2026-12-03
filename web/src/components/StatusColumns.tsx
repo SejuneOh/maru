@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { useEditedIssues } from "@/lib/boardEdits";
+import { editedIds, useEditedIssues } from "@/lib/boardEdits";
 import { useT } from "@/lib/i18n";
 import { type ColumnSort, STATUS_DOT, STATUS_ORDER, groupByStatus, sortColumns } from "@/lib/labels";
 import { useLocalPref } from "@/lib/localPref";
@@ -65,7 +65,17 @@ function DoneFoldToggle({ folded, onToggle, controls }: { folded: boolean; onTog
 function ColumnCards({ issues, showAssignee, scope }: { issues: BoardIssue[]; showAssignee: boolean; scope: string }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? issues : issues.slice(0, COLUMN_LIMIT);
+  // Keep a card we just moved visible even when a non-default sort would push it past the cap,
+  // so dropping a card never makes it vanish behind "더보기".
+  let shown = expanded ? issues : issues.slice(0, COLUMN_LIMIT);
+  if (!expanded && issues.length > COLUMN_LIMIT) {
+    const moved = editedIds();
+    if (moved.size) {
+      const seen = new Set(shown.map((i) => i.id));
+      const extra = issues.slice(COLUMN_LIMIT).filter((i) => moved.has(i.id) && !seen.has(i.id));
+      if (extra.length) shown = [...shown, ...extra];
+    }
+  }
   const hidden = issues.length - shown.length;
   return (
     <>
@@ -188,6 +198,8 @@ export function StatusColumns({ issues: raw, showAssignee = true, statuses = STA
               <button
                 type="button"
                 onClick={() => setDoneFold("0")}
+                aria-expanded={false}
+                aria-controls={doneCardsId}
                 className="cursor-pointer rounded-control px-1 py-1.5 text-left text-small text-muted transition-colors duration-[120ms] ease-tool hover:bg-hover hover:text-ink"
               >
                 {t.board.doneFolded(groups.done.length)}

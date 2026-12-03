@@ -198,6 +198,12 @@
   --ease-tool: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* Keep a card scrolled to under the sticky top bar and the sticky column head, so a keyboard focus ring
+   (Shift+Tab to a card above) is not hidden behind them. */
+html {
+  scroll-padding-top: calc(var(--wb-topbar-h, 3.5rem) + 2.5rem);
+}
+
 body {
   background: var(--wb-canvas);
   color: var(--wb-ink);
