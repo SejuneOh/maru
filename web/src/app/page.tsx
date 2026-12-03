@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { RemainingTrend, WeeklyDone } from "@/components/Charts";
 import { Empty, ErrorBox, Loading } from "@/components/Feedback";
 import { useIssuePanel } from "@/components/useIssuePanel";
@@ -914,10 +914,14 @@ const KIND_DOT: Record<ActivityKind, string | null> = {
   meeting_note: null,
 };
 
+/** Keep the feed card short by default; the rest (the API returns at most 12) open on demand. */
+const ACTIVITY_LIMIT = 6;
+
 function Activity({ o }: { o: O }) {
   const { open } = useIssuePanel();
   const t = useT();
   const fmt = useFormat();
+  const [expanded, setExpanded] = useState(false);
   const av = t.overview.activity;
   const card = (body: React.ReactNode) => (
     <Card id="feed" title={av.title} hint={av.hint}>
@@ -932,8 +936,10 @@ function Activity({ o }: { o: O }) {
       </div>,
     );
 
+  const shown = expanded ? o.activity : o.activity.slice(0, ACTIVITY_LIMIT);
+  const hidden = o.activity.length - shown.length;
   const days: { label: string; events: Overview["activity"] }[] = [];
-  for (const e of o.activity) {
+  for (const e of shown) {
     const label = fmt.dayLabel(e.at);
     const last = days[days.length - 1];
     if (last && last.label === label) last.events.push(e);
@@ -948,7 +954,8 @@ function Activity({ o }: { o: O }) {
   );
 
   return card(
-    <ul className="pb-4">
+    <>
+    <ul className={hidden > 0 || expanded ? "" : "pb-4"}>
       {days.map((d) => (
         <li key={d.label}>
           <div className="px-5 pb-1.5 pt-4 text-meta font-medium text-muted">{d.label}</div>
@@ -1020,6 +1027,18 @@ function Activity({ o }: { o: O }) {
           })}
         </li>
       ))}
-    </ul>,
+    </ul>
+    {(hidden > 0 || expanded) && (
+      <div className="px-5 pb-4 pt-1">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="cursor-pointer rounded-control px-1 py-1.5 text-small font-medium text-ink-soft transition-colors duration-[120ms] ease-tool hover:bg-hover hover:text-ink"
+        >
+          {expanded ? av.less : av.more(hidden)}
+        </button>
+      </div>
+    )}
+    </>,
   );
 }

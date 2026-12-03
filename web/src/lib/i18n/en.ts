@@ -631,6 +631,8 @@ export const en: Dict = {
       },
       commentBefore: " commented on ",
       commentAfter: "",
+      more: (n: number) => `Show ${n} more`,
+      less: "Show less",
     },
   },
 
