@@ -1171,6 +1171,8 @@ export const ko = {
     importTitle: (org: string) => `${org}에서 가져올 것`,
     importLead: "고른 저장소만 읽어 옵니다. 나중에 언제든 바꿀 수 있습니다.",
     importLoading: "GitHub에서 조직 정보를 읽는 중",
+    importSlow: "저장소가 많으면 수십 초 걸릴 수 있습니다.",
+    elapsedSeconds: (n: number) => `${n}초`,
     countRepos: (n: number) => `저장소 ${n}개`,
     countTeams: (n: number) => `팀 ${n}개`,
     countMembers: (n: number) => `구성원 ${n}명`,

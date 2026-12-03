@@ -1162,6 +1162,8 @@ export const en: Dict = {
     importTitle: (org: string) => `What to import from ${org}`,
     importLead: "Only the repositories you choose are read. You can change this any time.",
     importLoading: "Reading the organization from GitHub",
+    importSlow: "This can take tens of seconds if the organization has many repositories.",
+    elapsedSeconds: (n: number) => `${n}s`,
     countRepos: (n: number) => pl(n, "repository", "repositories"),
     countTeams: (n: number) => pl(n, "team", "teams"),
     countMembers: (n: number) => pl(n, "member", "members"),
