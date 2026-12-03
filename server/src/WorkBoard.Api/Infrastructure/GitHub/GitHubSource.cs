@@ -294,9 +294,9 @@ public sealed partial class GitHubSource(HttpClient http, IGitHubCredentials cre
     // GitHub caps how deep its repo-wide issue comments list can be paged and returns 422 past the cap, so a repository
     // with more comments than the cap cannot be read in one page walk on a full load. We read oldest-updated first and,
     // when GitHub refuses a deeper page, restart paging with `since` advanced to the newest comment read so far. That
-    // shrinks the remaining window each round until the list fits under the cap. The `since` boundary comment repeats
-    // between rounds, so results are de-duplicated by id. A cap on the very first page with nothing read is surfaced,
-    // not hidden, since that is not the deep-pagination case.
+    // shrinks the remaining window each round until the list fits under the cap. The `since` boundary second repeats
+    // between rounds, so results are de-duplicated by id. If a round cannot move the window forward (a cap with nothing
+    // read, or more comments at one second than the cap holds), the overflow is surfaced rather than silently dropped.
     private async Task<(List<RestComment> Items, RateLimitInfo? Limit)> ReadIssueCommentsAsync(
         GitHubConnectionRef connection, string owner, string name, DateTimeOffset? since, CancellationToken ct)
     {
@@ -305,6 +305,7 @@ public sealed partial class GitHubSource(HttpClient http, IGitHubCredentials cre
         var byId = new Dictionary<long, RestComment>();
         RateLimitInfo? limit = null;
         var cursor = since;
+        DateTimeOffset? lastNewest = null;
 
         while (true)
         {
@@ -331,16 +332,16 @@ public sealed partial class GitHubSource(HttpClient http, IGitHubCredentials cre
                     return (byId.Values.ToList(), limit);
             }
 
-            // Advance the window to the newest comment read. Nothing read before the cap means this is not a
-            // deep-pagination overflow, so surface it. A newest that does not move past the cursor cannot shrink the
-            // window further, so stop with what we have rather than loop.
+            // Capped. Advance the window to just before the newest comment read, so an exclusive `since` ("after the
+            // given time") still re-includes that second; duplicates are dropped by id. Nothing read at all, or no
+            // forward progress since the previous round, means the window cannot shrink further. Surface that instead
+            // of returning a truncated snapshot, which the caller would mark synced and lose the comments past the cap.
             var newest = byId.Count == 0 ? (DateTimeOffset?)null : byId.Values.Max(c => c.UpdatedAt);
-            if (newest is not { } next)
+            if (newest is not { } next || (lastNewest is { } prev && next <= prev))
                 throw new GitHubSourceException(GitHubSourceErrorKind.PaginationLimited,
                     "GitHub refused to paginate the issue comments list.");
-            if (cursor is { } prev && next <= prev)
-                return (byId.Values.ToList(), limit);
-            cursor = next;
+            lastNewest = next;
+            cursor = next - TimeSpan.FromSeconds(1);
         }
     }
 

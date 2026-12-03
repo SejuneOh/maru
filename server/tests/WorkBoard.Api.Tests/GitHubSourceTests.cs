@@ -580,7 +580,56 @@ public class GitHubSourceTests
         // 1..200 from round one, 200..249 from round two, with the shared id 200 de-duplicated: 249 unique comments.
         Assert.Equal(249, snap.Comments.Count);
         Assert.Equal(249, snap.Comments.Select(c => c.Id).Distinct().Count());
-        Assert.Contains(handler.Requests, q => q.Uri.AbsolutePath.EndsWith("/issues/comments") && QueryValue(q.Uri, "since") is not null);
+
+        // Round two must restart with since set to one second before the newest comment read in round one (id 200),
+        // so that an exclusive `since` still re-includes that second. This proves the cursor math, not just the count.
+        var newestRoundOne = DateTimeOffset.Parse("2026-01-01T00:00:00Z").AddMinutes(200);
+        var expectedSince = newestRoundOne.AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        Assert.Contains(handler.Requests, q => q.Uri.AbsolutePath.EndsWith("/issues/comments") && QueryValue(q.Uri, "since") == expectedSince);
+    }
+
+    [Fact]
+    public async Task Comment_pagination_cap_with_no_forward_progress_is_surfaced()
+    {
+        // More comments share one updated_at second than the cap can hold, so no `since` can shrink the window. The
+        // reader must not return a truncated snapshot (which would mark the repo synced and lose the rest); it surfaces.
+        var (source, _, _) = Create(r =>
+        {
+            if (!r.Uri.AbsolutePath.EndsWith("/issues/comments"))
+                return Route(r);
+            var page = int.Parse(QueryValue(r.Uri, "page") ?? "1");
+            // Every page carries the same updated_at second, so the newest never advances between rounds.
+            return page switch
+            {
+                1 => Ok(SameSecondCommentsPage(1, 100)),
+                2 => Ok(SameSecondCommentsPage(101, 200)),
+                _ => Status(HttpStatusCode.UnprocessableEntity, """{"message":"pagination is limited"}"""),
+            };
+        });
+
+        var e = await Assert.ThrowsAsync<GitHubSourceException>(
+            () => source.ReadRepositoryAsync(Conn, "octo-org", "hello", null, CancellationToken.None));
+
+        Assert.Equal(GitHubSourceErrorKind.PaginationLimited, e.Kind);
+    }
+
+    // A page of comments with ids [from..to] that all carry the same updated_at second.
+    private static string SameSecondCommentsPage(int from, int to)
+    {
+        const string ts = "2026-01-01T00:05:00Z";
+        var sb = new StringBuilder("[");
+        for (var id = from; id <= to; id++)
+        {
+            if (id > from)
+                sb.Append(',');
+            sb.Append("{\"id\":").Append(id)
+                .Append(",\"issue_url\":\"https://api.github.com/repos/octo-org/hello/issues/1\"")
+                .Append(",\"user\":{\"id\":42,\"login\":\"octocat\",\"avatar_url\":\"a\"}")
+                .Append(",\"body\":\"c\",\"created_at\":\"").Append(ts).Append("\",\"updated_at\":\"").Append(ts)
+                .Append("\",\"html_url\":\"h\"}");
+        }
+        sb.Append(']');
+        return sb.ToString();
     }
 
     [Fact]
