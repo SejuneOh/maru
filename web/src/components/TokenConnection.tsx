@@ -496,6 +496,7 @@ export function OrganizationImport({
   const [failure, setFailure] = useState<TokenFailure | null>(null);
   const [saved, setSaved] = useState<SaveResult | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     if (data && picked === null) setPicked(new Set(data.repositories.filter((r) => r.selected).map((r) => r.id)));
@@ -504,6 +505,17 @@ export function OrganizationImport({
   useEffect(() => {
     if (saved) resultRef.current?.focus();
   }, [saved]);
+
+  // The preview reads repos, teams and members at once; a big org can take tens of seconds. Count
+  // seconds so progress shows even when motion is off, and stop the timer once it loads or fails.
+  const loading = !data && !preview.error;
+  useEffect(() => {
+    if (!loading) return;
+    setElapsed(0);
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [loading]);
 
   const repos = useMemo(() => {
     if (!data) return [];
@@ -577,10 +589,18 @@ export function OrganizationImport({
       {loadFailure ? (
         <TokenErrorBox failure={loadFailure} />
       ) : !data ? (
-        <p className="flex items-center gap-2 text-ui text-muted" role="status">
-          <span aria-hidden className="busy-dot" />
-          {tt.importLoading}…
-        </p>
+        <div className="min-h-40 rounded-item px-4 py-3 shadow-[inset_0_0_0_1px_var(--wb-rule)]">
+          <div className="flex flex-wrap items-center gap-2 text-ui text-muted">
+            <span aria-hidden className="busy-dot" />
+            <span role="status">{tt.importLoading}…</span>
+            <span aria-hidden className="ml-auto font-mono text-meta text-muted tabular-nums">{tt.elapsedSeconds(elapsed)}</span>
+          </div>
+          {elapsed >= 5 && (
+            <p role="status" className="mt-2 text-small text-muted">
+              {tt.importSlow}
+            </p>
+          )}
+        </div>
       ) : saved ? (
         <div ref={resultRef} tabIndex={-1} role="status" className="flex flex-col gap-3 focus:outline-none">
           <p className="flex items-center gap-2.5 text-ui">
