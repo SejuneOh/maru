@@ -117,7 +117,7 @@ export function RemainingTrend({
 }
 
 /** Issues finished per week for the last 8 weeks, oldest first; the current week is the last column. */
-export function WeeklyDone({ weeks, done }: { weeks: string[]; done: number[] }) {
+export function WeeklyDone({ weeks, done, title, hideThisWeek }: { weeks: string[]; done: number[]; title?: string; hideThisWeek?: boolean }) {
   const t = useT();
   const pt = t.projects;
   const top = Math.max(1, ...done);
@@ -127,11 +127,13 @@ export function WeeklyDone({ weeks, done }: { weeks: string[]; done: number[] })
   return (
     <div className="mt-3 border-t border-rule pt-2.5">
       <div className="mb-2 flex items-baseline justify-between gap-3 text-small text-muted">
-        <span>{pt.weekly}</span>
-        <span>
-          {pt.thisWeek} <b className="font-mono font-medium text-ink">{thisWeek}</b>
-          {pt.unit(thisWeek)}
-        </span>
+        <span>{title ?? pt.weekly}</span>
+        {!hideThisWeek && (
+          <span>
+            {pt.thisWeek} <b className="font-mono font-medium text-ink">{thisWeek}</b>
+            {pt.unit(thisWeek)}
+          </span>
+        )}
       </div>
       <div className="cols" role="img" aria-label={pt.weeklyAria(items)}>
         {done.map((n, i) => (
