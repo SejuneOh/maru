@@ -522,4 +522,127 @@ public class GitHubSourceTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.Tokens.GetAsync(7, cts.Token));
     }
+
+    private static string? QueryValue(Uri uri, string key)
+    {
+        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var i = part.IndexOf('=');
+            var k = i < 0 ? part : part[..i];
+            if (k == key)
+                return i < 0 ? "" : Uri.UnescapeDataString(part[(i + 1)..]);
+        }
+        return null;
+    }
+
+    // A page of comments with ids [from..to] and an updated_at that increases with the id, so the newest is predictable.
+    private static string CommentsPage(int from, int to)
+    {
+        var baseTs = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        var sb = new StringBuilder("[");
+        for (var id = from; id <= to; id++)
+        {
+            if (id > from)
+                sb.Append(',');
+            var ts = baseTs.AddMinutes(id).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+            sb.Append("{\"id\":").Append(id)
+                .Append(",\"issue_url\":\"https://api.github.com/repos/octo-org/hello/issues/1\"")
+                .Append(",\"user\":{\"id\":42,\"login\":\"octocat\",\"avatar_url\":\"a\"}")
+                .Append(",\"body\":\"c\",\"created_at\":\"").Append(ts).Append("\",\"updated_at\":\"").Append(ts)
+                .Append("\",\"html_url\":\"h\"}");
+        }
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    [Fact]
+    public async Task Comment_pagination_cap_advances_since_and_reads_the_rest()
+    {
+        // Round 1 (no since): pages 1-2 are full, page 3 is refused (the deep-pagination cap). The reader then
+        // restarts with since advanced to the newest comment read and finishes the remaining window.
+        var (source, handler, _) = Create(r =>
+        {
+            if (!r.Uri.AbsolutePath.EndsWith("/issues/comments"))
+                return Route(r);
+            var page = int.Parse(QueryValue(r.Uri, "page") ?? "1");
+            if (QueryValue(r.Uri, "since") is null)
+                return page switch
+                {
+                    1 => Ok(CommentsPage(1, 100)),
+                    2 => Ok(CommentsPage(101, 200)),
+                    _ => Status(HttpStatusCode.UnprocessableEntity, """{"message":"pagination is limited"}"""),
+                };
+            return page == 1 ? Ok(CommentsPage(200, 249)) : Ok("[]");
+        });
+
+        var snap = await source.ReadRepositoryAsync(Conn, "octo-org", "hello", null, CancellationToken.None);
+
+        // 1..200 from round one, 200..249 from round two, with the shared id 200 de-duplicated: 249 unique comments.
+        Assert.Equal(249, snap.Comments.Count);
+        Assert.Equal(249, snap.Comments.Select(c => c.Id).Distinct().Count());
+
+        // Round two must restart with since set to one second before the newest comment read in round one (id 200),
+        // so that an exclusive `since` still re-includes that second. This proves the cursor math, not just the count.
+        var newestRoundOne = DateTimeOffset.Parse("2026-01-01T00:00:00Z").AddMinutes(200);
+        var expectedSince = newestRoundOne.AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        Assert.Contains(handler.Requests, q => q.Uri.AbsolutePath.EndsWith("/issues/comments") && QueryValue(q.Uri, "since") == expectedSince);
+    }
+
+    [Fact]
+    public async Task Comment_pagination_cap_with_no_forward_progress_is_surfaced()
+    {
+        // More comments share one updated_at second than the cap can hold, so no `since` can shrink the window. The
+        // reader must not return a truncated snapshot (which would mark the repo synced and lose the rest); it surfaces.
+        var (source, _, _) = Create(r =>
+        {
+            if (!r.Uri.AbsolutePath.EndsWith("/issues/comments"))
+                return Route(r);
+            var page = int.Parse(QueryValue(r.Uri, "page") ?? "1");
+            // Every page carries the same updated_at second, so the newest never advances between rounds.
+            return page switch
+            {
+                1 => Ok(SameSecondCommentsPage(1, 100)),
+                2 => Ok(SameSecondCommentsPage(101, 200)),
+                _ => Status(HttpStatusCode.UnprocessableEntity, """{"message":"pagination is limited"}"""),
+            };
+        });
+
+        var e = await Assert.ThrowsAsync<GitHubSourceException>(
+            () => source.ReadRepositoryAsync(Conn, "octo-org", "hello", null, CancellationToken.None));
+
+        Assert.Equal(GitHubSourceErrorKind.PaginationLimited, e.Kind);
+    }
+
+    // A page of comments with ids [from..to] that all carry the same updated_at second.
+    private static string SameSecondCommentsPage(int from, int to)
+    {
+        const string ts = "2026-01-01T00:05:00Z";
+        var sb = new StringBuilder("[");
+        for (var id = from; id <= to; id++)
+        {
+            if (id > from)
+                sb.Append(',');
+            sb.Append("{\"id\":").Append(id)
+                .Append(",\"issue_url\":\"https://api.github.com/repos/octo-org/hello/issues/1\"")
+                .Append(",\"user\":{\"id\":42,\"login\":\"octocat\",\"avatar_url\":\"a\"}")
+                .Append(",\"body\":\"c\",\"created_at\":\"").Append(ts).Append("\",\"updated_at\":\"").Append(ts)
+                .Append("\",\"html_url\":\"h\"}");
+        }
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    [Fact]
+    public async Task Comment_pagination_cap_on_the_first_page_is_surfaced()
+    {
+        // A 422 on the very first page with nothing read is not a deep-pagination overflow, so it must not be hidden.
+        var (source, _, _) = Create(r => r.Uri.AbsolutePath.EndsWith("/issues/comments")
+            ? Status(HttpStatusCode.UnprocessableEntity, """{"message":"bad"}""")
+            : Route(r));
+
+        var e = await Assert.ThrowsAsync<GitHubSourceException>(
+            () => source.ReadRepositoryAsync(Conn, "octo-org", "hello", null, CancellationToken.None));
+
+        Assert.Equal(GitHubSourceErrorKind.PaginationLimited, e.Kind);
+    }
 }

@@ -9,6 +9,10 @@ public enum GitHubSourceErrorKind
     GraphQl,
     Unexpected,
 
+    // GitHub caps how deep an offset-paginated list can be read and returns 422 past the cap. Callers that can
+    // narrow the window (for example by advancing a `since` cursor) retry instead of treating it as fatal.
+    PaginationLimited,
+
     // Token connections: the stored token was rejected by GitHub (revoked), refused for the organization (invalid), or has expired.
     CredentialRevoked,
     CredentialInvalid,

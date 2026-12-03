@@ -151,9 +151,7 @@ public sealed partial class GitHubSource(HttpClient http, IGitHubCredentials cre
         }
         pullRequests.Reverse();
 
-        var commentUrl = $"{ApiBase}/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(name)}/issues/comments"
-            + $"?sort=updated&direction=asc{(sinceText is null ? "" : "&since=" + sinceText)}";
-        var commentsRest = await GetRestPagesAsync<RestComment>(connection, commentUrl, ct);
+        var commentsRest = await ReadIssueCommentsAsync(connection, owner, name, since, ct);
         limit = commentsRest.Limit ?? limit;
         var comments = commentsRest.Items.Select(ToComment).ToList();
 
@@ -290,6 +288,60 @@ public sealed partial class GitHubSource(HttpClient http, IGitHubCredentials cre
             items.AddRange(body);
             if (body.Count < PageSize)
                 return (items, limit);
+        }
+    }
+
+    // GitHub caps how deep its repo-wide issue comments list can be paged and returns 422 past the cap, so a repository
+    // with more comments than the cap cannot be read in one page walk on a full load. We read oldest-updated first and,
+    // when GitHub refuses a deeper page, restart paging with `since` advanced to the newest comment read so far. That
+    // shrinks the remaining window each round until the list fits under the cap. The `since` boundary second repeats
+    // between rounds, so results are de-duplicated by id. If a round cannot move the window forward (a cap with nothing
+    // read, or more comments at one second than the cap holds), the overflow is surfaced rather than silently dropped.
+    private async Task<(List<RestComment> Items, RateLimitInfo? Limit)> ReadIssueCommentsAsync(
+        GitHubConnectionRef connection, string owner, string name, DateTimeOffset? since, CancellationToken ct)
+    {
+        var baseUrl = $"{ApiBase}/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(name)}/issues/comments"
+            + $"?sort=updated&direction=asc&per_page={PageSize}";
+        var byId = new Dictionary<long, RestComment>();
+        RateLimitInfo? limit = null;
+        var cursor = since;
+        DateTimeOffset? lastNewest = null;
+
+        while (true)
+        {
+            var sinceParam = cursor is { } c
+                ? "&since=" + c.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+                : "";
+            // The only way out of this loop is a short page (done) or a 422 (cap reached, break to advance the window).
+            for (var page = 1; ; page++)
+            {
+                List<RestComment> body;
+                try
+                {
+                    var (items, rl) = await GetRestAsync<List<RestComment>>(connection, $"{baseUrl}{sinceParam}&page={page}", ct);
+                    limit = rl ?? limit;
+                    body = items;
+                }
+                catch (GitHubSourceException e) when (e.Kind == GitHubSourceErrorKind.PaginationLimited)
+                {
+                    break;
+                }
+                foreach (var comment in body)
+                    byId[comment.Id] = comment;
+                if (body.Count < PageSize)
+                    return (byId.Values.ToList(), limit);
+            }
+
+            // Capped. Advance the window to just before the newest comment read, so an exclusive `since` ("after the
+            // given time") still re-includes that second; duplicates are dropped by id. Nothing read at all, or no
+            // forward progress since the previous round, means the window cannot shrink further. Surface that instead
+            // of returning a truncated snapshot, which the caller would mark synced and lose the comments past the cap.
+            var newest = byId.Count == 0 ? (DateTimeOffset?)null : byId.Values.Max(c => c.UpdatedAt);
+            if (newest is not { } next || (lastNewest is { } prev && next <= prev))
+                throw new GitHubSourceException(GitHubSourceErrorKind.PaginationLimited,
+                    "GitHub refused to paginate the issue comments list.");
+            lastNewest = next;
+            cursor = next - TimeSpan.FromSeconds(1);
         }
     }
 
