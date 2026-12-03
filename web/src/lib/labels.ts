@@ -58,6 +58,23 @@ export function groupByStatus(issues: BoardIssue[]): Record<Status, BoardIssue[]
   return groups;
 }
 
+/** Card order inside a board column. `default` is `sortForColumn`: priority, then most recently touched. */
+export type ColumnSort = "default" | "number" | "updated";
+export const COLUMN_SORTS: readonly ColumnSort[] = ["default", "number", "updated"];
+
+const byNumber = (a: BoardIssue, b: BoardIssue) =>
+  a.number - b.number || a.repository.name.localeCompare(b.repository.name);
+const byUpdated = (a: BoardIssue, b: BoardIssue) => freshness(b) - freshness(a) || byNumber(a, b);
+
+/** Re-sorts every column of `groupByStatus` output; `default` keeps it as it is. */
+export function sortColumns(groups: Record<Status, BoardIssue[]>, sort: ColumnSort): Record<Status, BoardIssue[]> {
+  if (sort === "default") return groups;
+  const cmp = sort === "number" ? byNumber : byUpdated;
+  const out = { ...groups };
+  for (const status of Object.keys(out) as Status[]) out[status] = [...out[status]].sort(cmp);
+  return out;
+}
+
 export function percent(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0;
 }

@@ -198,6 +198,12 @@
   --ease-tool: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* Keep a card scrolled to under the sticky top bar and the sticky column head, so a keyboard focus ring
+   (Shift+Tab to a card above) is not hidden behind them. */
+html {
+  scroll-padding-top: calc(var(--wb-topbar-h, 3.5rem) + 2.5rem);
+}
+
 body {
   background: var(--wb-canvas);
   color: var(--wb-ink);
@@ -207,7 +213,6 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
@@ -625,6 +630,52 @@ html[data-lang-pending] body {
   }
   .drop-col[data-drop="off"] {
     opacity: 0.45;
+  }
+  /* Column head sticks under the top bar (`--wb-topbar-h`, set by AppShell); cards pass beneath it.
+     Its face matches the column's face in every drag state so it never reads as a strip. */
+  .drop-col > .col-head {
+    position: sticky;
+    top: var(--wb-topbar-h, 0px);
+    z-index: 10;
+    background: var(--wb-canvas);
+  }
+  .drop-col[data-drop] > .col-head {
+    border-radius: var(--radius-item) var(--radius-item) 0 0;
+  }
+  .drop-col[data-drop="can"] > .col-head {
+    background: var(--wb-sunken);
+  }
+  .drop-col[data-drop="over"] > .col-head {
+    background: linear-gradient(var(--wb-drop-wash), var(--wb-drop-wash)), var(--wb-canvas);
+  }
+  /* Empty column: a dashed box the size of a short card, so it reads as a place to drop. */
+  .drop-empty {
+    display: grid;
+    min-height: 64px;
+    place-items: center;
+    padding: 12px 16px;
+    border: 1px dashed var(--wb-rule-strong);
+    border-radius: var(--radius-item);
+    color: var(--wb-muted);
+    transition:
+      border-color 120ms var(--ease-tool),
+      color 120ms var(--ease-tool);
+  }
+  .drop-empty-active {
+    display: none;
+  }
+  .drop-col:is([data-drop="can"], [data-drop="over"]) .drop-empty-idle {
+    display: none;
+  }
+  .drop-col:is([data-drop="can"], [data-drop="over"]) .drop-empty-active {
+    display: inline;
+  }
+  .drop-col[data-drop="can"] .drop-empty {
+    color: var(--wb-ink-soft);
+  }
+  .drop-col[data-drop="over"] .drop-empty {
+    border: 1px solid var(--wb-focus);
+    color: var(--wb-ink);
   }
   .card-lifted {
     opacity: 0.4;
