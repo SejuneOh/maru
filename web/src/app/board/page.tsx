@@ -232,7 +232,9 @@ export default function BoardPage() {
         </div>
       ) : filtered.length === 0 ? (
         <p className="rounded-item border border-dashed border-rule-strong px-4 py-3 text-small text-muted">{bt.noMatch}</p>
-      ) : group !== "none" ? (
+      ) : // Project lanes need the project list; if it failed to load, fall back to the flat board so cards
+      // are not all dumped into one "no project" lane. Person lanes do not depend on it.
+      group !== "none" && !(group === "project" && projects.error) ? (
         <div className="reveal mt-2 [animation-delay:30ms]">
           <BoardLanes
             group={group}
