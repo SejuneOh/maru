@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useEditedIssues } from "@/lib/boardEdits";
 import { useT } from "@/lib/i18n";
-import { STATUS_DOT, STATUS_ORDER, groupByStatus } from "@/lib/labels";
+import { type ColumnSort, STATUS_DOT, STATUS_ORDER, groupByStatus, sortColumns } from "@/lib/labels";
+import { useLocalPref } from "@/lib/localPref";
 import type { BoardIssue, NewIssueStatus, Status } from "@/lib/types";
 import { IssueCard } from "./IssueCard";
 import { Count, Dot } from "./ui";
@@ -14,6 +15,52 @@ const ADDABLE: Status[] = ["todo", "in_progress", "in_review"];
 
 /** A tall column is capped; the rest open on demand so a crowded board stays scannable without losing anything. */
 const COLUMN_LIMIT = 10;
+
+const DONE_FOLD_KEY = "maru:boardDoneCollapsed";
+const DONE_FOLD = ["0", "1"] as const;
+
+/** Where a card can land in a column with no cards. During a drag it follows the column's `data-drop` (globals.css `.drop-empty`). */
+function EmptyDrop() {
+  const t = useT();
+  return (
+    <div className="drop-empty text-small">
+      <span className="drop-empty-idle">{t.common.none}</span>
+      <span className="drop-empty-active" aria-hidden>
+        {t.board.dropHere}
+      </span>
+    </div>
+  );
+}
+
+/** Done column head toggle: hides done cards, keeps the count. */
+function DoneFoldToggle({ folded, onToggle, controls }: { folded: boolean; onToggle: () => void; controls: string }) {
+  const t = useT();
+  const label = folded ? t.board.expandDone : t.board.collapseDone;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!folded}
+      aria-controls={controls}
+      aria-label={label}
+      title={label}
+      className="ml-auto grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-control text-muted transition-colors duration-[120ms] ease-tool hover:bg-hover hover:text-ink"
+    >
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        aria-hidden
+        className={`transition-transform duration-200 ease-tool ${folded ? "-rotate-90" : ""}`}
+      >
+        <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
 
 function ColumnCards({ issues, showAssignee, scope }: { issues: BoardIssue[]; showAssignee: boolean; scope: string }) {
   const t = useT();
@@ -67,6 +114,8 @@ type Props = {
   owner?: { githubUserId: number; name: string };
   /** Names this board for dragging; cards move only between its own columns. */
   scope: string;
+  /** Card order inside every column. */
+  sort?: ColumnSort;
 };
 
 /** A board column that takes dropped cards. `data-drop` drives the outline: `can` while a card may land, `over` under it. */
@@ -106,28 +155,46 @@ export function boardCols(count: number): string {
   return "";
 }
 
-export function StatusColumns({ issues: raw, showAssignee = true, statuses = STATUS_ORDER, owner, scope }: Props) {
+export function StatusColumns({ issues: raw, showAssignee = true, statuses = STATUS_ORDER, owner, scope, sort = "default" }: Props) {
   const t = useT();
   const issues = useEditedIssues(raw) ?? raw;
-  const groups = groupByStatus(issues);
+  const groups = sortColumns(groupByStatus(issues), sort);
   const foldCancelled = !statuses.includes("cancelled");
+  const [doneFold, setDoneFold] = useLocalPref(DONE_FOLD_KEY, "0", DONE_FOLD);
+  const doneFolded = doneFold === "1";
+  const doneCardsId = useId();
 
   return (
     <div className="@container">
     <div className={`grid grid-cols-1 items-start gap-x-4 gap-y-6 ${boardCols(statuses.length)}`}>
       {statuses.map((status) => (
         <DropColumn key={status} scope={scope} status={status}>
-          <h3 className="flex min-h-7 items-center gap-2 px-1 pb-1 text-ui font-semibold text-ink">
+          <h3 className="col-head flex min-h-7 items-center gap-2 px-1 pb-1 text-ui font-semibold text-ink">
             <Dot className={STATUS_DOT[status]} />
             {t.status[status]}
             <Count n={groups[status].length} />
             <AddToColumn status={status} assignee={owner} />
-          </h3>
-          <div className="flex flex-col gap-2">
-            {groups[status].length === 0 && (
-              <p className="px-1 py-2 text-small text-muted">{t.common.none}</p>
+            {status === "done" && groups.done.length > 0 && (
+              <DoneFoldToggle
+                folded={doneFolded}
+                onToggle={() => setDoneFold(doneFolded ? "0" : "1")}
+                controls={doneCardsId}
+              />
             )}
-            <ColumnCards issues={groups[status]} showAssignee={showAssignee} scope={scope} />
+          </h3>
+          <div className="flex flex-col gap-2" id={status === "done" ? doneCardsId : undefined}>
+            {groups[status].length === 0 && <EmptyDrop />}
+            {status === "done" && doneFolded && groups.done.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDoneFold("0")}
+                className="cursor-pointer rounded-control px-1 py-1.5 text-left text-small text-muted transition-colors duration-[120ms] ease-tool hover:bg-hover hover:text-ink"
+              >
+                {t.board.doneFolded(groups.done.length)}
+              </button>
+            ) : (
+              <ColumnCards issues={groups[status]} showAssignee={showAssignee} scope={scope} />
+            )}
             {status === "done" && foldCancelled && (
               <CanceledGroup issues={groups.cancelled} showAssignee={showAssignee} dragScope={scope} />
             )}
