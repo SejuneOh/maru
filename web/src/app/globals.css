@@ -207,7 +207,6 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
