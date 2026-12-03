@@ -10,7 +10,19 @@ import { StatusColumns, boardCols } from "@/components/StatusColumns";
 import { Dot, PageHeader } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { useEditedIssues } from "@/lib/boardEdits";
-import { FILTER_KEYS, NO_FILTERS, applyFilters, hasFilters, issuesQuery, readFilters } from "@/lib/filters";
+import { BoardLanes } from "@/components/BoardLanes";
+import {
+  BOARD_GROUPS,
+  type BoardGroup,
+  FILTER_KEYS,
+  GROUP_KEY,
+  NO_FILTERS,
+  applyFilters,
+  hasFilters,
+  issuesQuery,
+  readFilters,
+  readGroup,
+} from "@/lib/filters";
 import { useT } from "@/lib/i18n";
 import { COLUMN_SORTS, type ColumnSort, STATUS_DOT, STATUS_ORDER } from "@/lib/labels";
 import { useLocalPref } from "@/lib/localPref";
@@ -65,10 +77,32 @@ function SortControl({ value, onChange }: { value: ColumnSort; onChange: (v: Col
   );
 }
 
+/** Lanes for the board: none (one flat board), per assignee, or per project. Kept in the URL as `?group=`. */
+function GroupControl({ value, onChange }: { value: BoardGroup; onChange: (v: BoardGroup) => void }) {
+  const t = useT();
+  const g = t.board.group;
+  const label: Record<BoardGroup, string> = { none: g.none, person: g.person, project: g.project };
+  return (
+    <div className="flex items-center gap-2">
+      <span aria-hidden className="text-small text-muted">
+        {g.label}
+      </span>
+      <div role="group" aria-label={g.group} className="seg">
+        {BOARD_GROUPS.map((key) => (
+          <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>
+            {label[key]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function BoardPage() {
   const params = useSearchParams();
   const router = useRouter();
   const filters = readFilters(params);
+  const group = readGroup(params);
   const me = useMe();
   const t = useT();
   const bt = t.board;
@@ -100,6 +134,7 @@ export default function BoardPage() {
       if (v) keep.set(k, v);
     }
     if (params.get("view")) keep.set("view", params.get("view")!);
+    if (params.get(GROUP_KEY)) keep.set(GROUP_KEY, params.get(GROUP_KEY)!);
     const v = keep.toString();
     if (v) {
       try {
@@ -135,6 +170,16 @@ export default function BoardPage() {
     sprint: (id: string) => issues.data?.find((i) => i.sprint?.id === id)?.sprint?.name,
   };
 
+  // Grouping is a view choice, not a filter: presets and filter pickers leave `group` in the URL as it is.
+  const setGroup = (next: BoardGroup) => {
+    const q = new URLSearchParams(params.toString());
+    if (next === "none") q.delete(GROUP_KEY);
+    else q.set(GROUP_KEY, next);
+    // Never leave a bare URL, which would send the board back to the remembered view (maybe grouped).
+    if (!FILTER_KEYS.some((k) => q.has(k)) && !q.has("view")) q.set("view", "all");
+    router.replace(`/board?${q.toString()}`, { scroll: false });
+  };
+
   const statuses = filters.statuses.length ? filters.statuses : STATUS_ORDER;
   const fact = filtered == null ? bt.meta : hasFilters(filters) ? bt.filtered(filtered.length) : bt.all(filtered.length);
 
@@ -161,7 +206,10 @@ export default function BoardPage() {
           myLogin={myLogin}
           activeSprintId={sprints.data?.current[0]?.id ?? null}
         />
-        <SortControl value={sort} onChange={setSort} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <GroupControl value={group} onChange={setGroup} />
+          <SortControl value={sort} onChange={setSort} />
+        </div>
       </div>
       <FilterBar
         filters={filters}
@@ -178,12 +226,24 @@ export default function BoardPage() {
         repositoryName={name.repository}
         sprintName={name.sprint}
       />
-      {filtered == null ? (
+      {filtered == null || (group === "project" && projects.data == null && !projects.error) ? (
         <div className="mt-2">
           <BoardLoading statuses={statuses} />
         </div>
       ) : filtered.length === 0 ? (
         <p className="rounded-item border border-dashed border-rule-strong px-4 py-3 text-small text-muted">{bt.noMatch}</p>
+      ) : group !== "none" ? (
+        <div className="reveal mt-2 [animation-delay:30ms]">
+          <BoardLanes
+            group={group}
+            issues={filtered}
+            projects={projects.data ?? []}
+            people={filters.people}
+            project={filters.project}
+            statuses={statuses}
+            sort={sort}
+          />
+        </div>
       ) : (
         <div className="reveal mt-2 [animation-delay:30ms]">
           <StatusColumns scope="board" issues={filtered} statuses={statuses} sort={sort} />

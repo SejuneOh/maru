@@ -764,6 +764,15 @@ export const ko = {
       stale: "멈춘 일",
       all: "전체",
     },
+    group: {
+      label: "묶기",
+      group: "보드 묶어 보기",
+      none: "묶지 않음",
+      person: "담당자",
+      project: "프로젝트",
+      noPerson: "미지정",
+      noProject: "미지정",
+    },
   },
 
   people: {

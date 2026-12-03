@@ -754,6 +754,15 @@ export const en: Dict = {
       stale: "Stale",
       all: "All",
     },
+    group: {
+      label: "Group",
+      group: "Group the board",
+      none: "None",
+      person: "Assignee",
+      project: "Project",
+      noPerson: "Unassigned",
+      noProject: "No project",
+    },
   },
 
   people: {
