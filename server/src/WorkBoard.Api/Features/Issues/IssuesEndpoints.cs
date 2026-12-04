@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Mvc;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using WorkBoard.Api.Infrastructure.GitHub;
@@ -15,14 +17,44 @@ public static class IssuesEndpoints
     private const int MaxDoneWithinDays = 365;
     private static readonly HashSet<string> ValidStatuses = ["todo", "in_progress", "in_review", "done", "cancelled"];
 
+    private delegate bool Parser<T>(string raw, out T value);
+
+    private static bool ParseGuid(string raw, out Guid value) => Guid.TryParse(raw, out value);
+
+    private static bool ParseBool(string raw, out bool value) => bool.TryParse(raw, out value);
+
+    private static bool ParseInt(string raw, out int value) =>
+        int.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+
+    // An absent or empty value means no filter; anything else must parse.
+    private static bool TryQuery<T>(string? raw, Parser<T> parse, out T? value) where T : struct
+    {
+        value = null;
+        if (string.IsNullOrEmpty(raw)) return true;
+        if (!parse(raw, out var parsed)) return false;
+        value = parsed;
+        return true;
+    }
+
+    private static IResult InvalidQuery(string code) =>
+        Results.Json(new ErrorBody(code), statusCode: StatusCodes.Status400BadRequest);
+
     public static void MapIssues(this RouteGroupBuilder api)
     {
         api.MapGet("/issues", async (
-            Guid? projectId, string? assignee, string? person, int? doneWithinDays, string? status, bool? stale,
-            Guid? sprint, string? scope, string? doneSince, string? label, Guid? repository, TenantDb db, CancellationToken ct) =>
+            [FromQuery(Name = "projectId")] string? projectIdRaw, string? assignee, string? person, [FromQuery(Name = "doneWithinDays")] string? doneWithinDaysRaw, string? status, [FromQuery(Name = "stale")] string? staleRaw,
+            [FromQuery(Name = "sprint")] string? sprintRaw, string? scope, string? doneSince, string? label, [FromQuery(Name = "repository")] string? repositoryRaw, TenantDb db, CancellationToken ct) =>
         {
-            if (doneWithinDays is < 0 or > MaxDoneWithinDays)
-                return Results.Json(new ErrorBody("invalid_doneWithinDays"), statusCode: StatusCodes.Status400BadRequest);
+            if (!TryQuery<Guid>(projectIdRaw, ParseGuid, out var projectId))
+                return InvalidQuery("invalid_projectId");
+            if (!TryQuery<Guid>(sprintRaw, ParseGuid, out var sprint))
+                return InvalidQuery("invalid_sprint");
+            if (!TryQuery<Guid>(repositoryRaw, ParseGuid, out var repository))
+                return InvalidQuery("invalid_repository");
+            if (!TryQuery<bool>(staleRaw, ParseBool, out var stale))
+                return InvalidQuery("invalid_stale");
+            if (!TryQuery<int>(doneWithinDaysRaw, ParseInt, out var doneWithinDays) || doneWithinDays is < 0 or > MaxDoneWithinDays)
+                return InvalidQuery("invalid_doneWithinDays");
 
             string[]? statuses = null;
             if (!string.IsNullOrWhiteSpace(status))

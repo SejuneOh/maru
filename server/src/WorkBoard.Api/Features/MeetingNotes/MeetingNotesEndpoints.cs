@@ -25,7 +25,7 @@ public static class MeetingNotesEndpoints
                 select n.id, n.title, n.held_at, n.project_id, p.name as project_name,
                        (select count(*) from meeting_action_items a where a.note_id = n.id)::int as action_item_count,
                        (select count(*) from meeting_action_items a
-                         where a.note_id = n.id and a.issue_id is not null)::int as linked_action_item_count
+                         where a.note_id = n.id and exists (select 1 from issue_status st where st.issue_id = a.issue_id))::int as linked_action_item_count
                   from meeting_notes n
                   left join projects p on p.id = n.project_id
                  where @projectId::uuid is null or n.project_id = @projectId::uuid
@@ -188,6 +188,7 @@ public static class MeetingNotesEndpoints
     internal static async Task<ActionItemDto?> GetActionItemAsync(TenantSession s, Guid id) =>
         (await ActionItemsAsync(s, "a.id = @id", new { id })).SingleOrDefault();
 
+    // An item keeps its text, but an issue of a hidden repository (no issue_status row) is left out, as on the overview.
     // An item whose issue GitHub created but the mirror lacked shows it as pending until the mirror stores it (PendingLink).
     private static async Task<List<ActionItemDto>> ActionItemsAsync(TenantSession s, string where, object args)
     {
@@ -212,8 +213,8 @@ public static class MeetingNotesEndpoints
             a.Text,
             ToMember(a.MemberId, a.GithubUserId, a.GithubLogin, a.DisplayName, a.AvatarUrl, a.Role),
             a.DueDate is { } due ? DateOnly.Parse(due) : null,
-            a.IssueId is { } issueId
-                ? new ActionItemIssue(issueId, a.IssueNumber ?? 0, a.RepositoryName ?? "", a.IssueStatus ?? (a.IssueState == "closed" ? "done" : "todo"),
+            a.IssueId is { } issueId && a.IssueStatus is { } issueStatus
+                ? new ActionItemIssue(issueId, a.IssueNumber ?? 0, a.RepositoryName ?? "", issueStatus,
                     a.IssueState ?? "open", a.IssueHtmlUrl)
                 : null,
             a.IssueId is null && a.ClaimNumber is { } number

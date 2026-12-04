@@ -31,6 +31,46 @@ public class IssueFilterTests(WebApplicationFactory<Program> factory) : IClassFi
             Assert.Equal("""{"error":"invalid_doneWithinDays"}""", await response.Content.ReadAsStringAsync());
     }
 
+    [DbTheory]
+    [InlineData("projectId=abc", "invalid_projectId")]
+    [InlineData("sprint=1", "invalid_sprint")]
+    [InlineData("repository=x", "invalid_repository")]
+    [InlineData("stale=maybe", "invalid_stale")]
+    [InlineData("doneWithinDays=abc", "invalid_doneWithinDays")]
+    [InlineData("doneWithinDays=99999999999", "invalid_doneWithinDays")]
+    public async Task Malformed_query_values_answer_400_with_an_error_body(string query, string code)
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        using var client = ClientFor(t.ViewerLogin);
+
+        var response = await client.GetAsync($"/api/issues?{query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal($$$"""{"error":"{{{code}}}"}""", await response.Content.ReadAsStringAsync());
+    }
+
+    [DbFact]
+    public async Task Empty_query_values_mean_no_filter()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        using var client = ClientFor(t.ViewerLogin);
+
+        var response = await client.GetAsync("/api/issues?projectId=&sprint=&stale=&doneWithinDays=");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [DbFact]
+    public async Task Dev_login_is_matched_ignoring_case()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        using var client = ClientFor(t.ViewerLogin.ToUpperInvariant());
+
+        var response = await client.GetAsync("/api/issues");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     private static List<string> Ids(JsonElement issues) =>
         issues.EnumerateArray().Select(i => i.GetProperty("id").GetString()!).ToList();
 
