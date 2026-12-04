@@ -289,8 +289,9 @@ connections that existed before this feature start with nothing selected (migrat
 another connection (e.g. reconnected with the App), `sync_enabled` is reset from the new connection: App enabled, token
 disabled until imported. A deselected repository keeps its
 mirrored rows, stops syncing, and its issues drop out of `issue_status`, so board lists, search, milestones, overview and
-project views no longer show them. Sprint carry-over, its undo guard and `sprint_daily` read `issue_status_all` (same status, no visibility rule), so
-hiding a repository never strands issues in a sprint or changes recorded scope. Selecting it again shows them again and the next run catches up from its last
+project views no longer show them. Sprint carry-over reads `issue_status`, so it does not move issues of a hidden repository: they stay in their
+original sprint and the carry-over result returns their count as `hiddenCount`. Its undo guard and `sprint_daily` read
+`issue_status_all` (same status, no visibility rule), so hiding a repository never changes recorded scope. Selecting it again shows them again and the next run catches up from its last
 `last_synced_at`. Projects keep their links to deselected repositories, which the project views hide.
 Errors: `400 invalid_request`, `403 admin_only`, `404 not_found`, `409 credential_missing` (stored token missing or
 rejected by GitHub), `422 unknown_repository` (also `ids`), `422 unknown_team` (also `slugs`), `429 github_rate_limited`,
@@ -921,6 +922,7 @@ type SprintList = { current: Sprint[]; upcoming: Sprint[]; past: Sprint[] };
 type SprintIssuesResult = { sprint: Sprint; added: number; moved: number; removed: number; unchanged: number };
 type CarryOverResult = {
   carryOverId: string | null; fromSprint: Sprint; toSprint: Sprint; movedCount: number; issueIds: string[];
+  hiddenCount: number;   // unfinished issues of hidden repositories left out of the carry-over (0 on undo)
 };
 type BacklogPage = { items: BoardIssue[]; total: number; page: number; pageSize: number };
 ```
