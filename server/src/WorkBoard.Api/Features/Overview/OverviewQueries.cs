@@ -171,7 +171,7 @@ public static class OverviewQueries
                    count(i.id) filter (where i.state = 'open' and st.status = 'in_progress')::int as in_progress,
                    count(i.id) filter (where i.state = 'open' and st.status = 'in_review')::int as in_review,
                    count(i.id) filter (where st.status = 'done' and i.closed_at >= {WeekStartSql})::int as done_this_week,
-                   greatest(max(i.github_updated_at),
+                   greatest(max(i.github_updated_at) filter (where st.issue_id is not null),
                             (select max(c.github_created_at) from comments c
                                join issue_status cs on cs.issue_id = c.issue_id
                               where c.author_github_id = m.github_user_id)) as last_activity_at

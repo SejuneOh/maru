@@ -105,6 +105,25 @@ public class HiddenRepositoryTests(WebApplicationFactory<Program> factory) : ICl
     }
 
     [DbFact]
+    public async Task Overview_last_activity_ignores_a_more_recent_update_of_a_hidden_issue()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var shown = await t.AddRepoAsync("shown");
+        var hidden = await t.AddRepoAsync("hidden");
+        var viewer = await t.ScalarAsync<long>("select github_user_id from members where tenant_id = @tid and github_login = @login", new { tid = t.Id, login = t.ViewerLogin });
+        await t.AddIssueAsync(shown, idle: TimeSpan.FromDays(30), assignee: viewer);
+        await t.AddIssueAsync(hidden, idle: TimeSpan.FromHours(1), assignee: viewer);
+        await HideAsync(t, hidden);
+
+        var overview = await t.OverviewAsync();
+
+        var person = overview.GetProperty("people").EnumerateArray()
+            .Single(p => p.GetProperty("member").GetProperty("githubLogin").GetString() == t.ViewerLogin);
+        var last = person.GetProperty("lastActivityAt").GetDateTime();
+        Assert.True(last < DateTime.UtcNow.AddDays(-20), $"last activity {last:u} still counts the hidden issue update");
+    }
+
+    [DbFact]
     public async Task Carry_over_leaves_hidden_issues_behind_and_reports_them_while_undo_and_daily_scope_still_count_them()
     {
         await using var t = await TestTenant.CreateAsync(factory);
