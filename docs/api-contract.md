@@ -921,6 +921,7 @@ type SprintList = { current: Sprint[]; upcoming: Sprint[]; past: Sprint[] };
 type SprintIssuesResult = { sprint: Sprint; added: number; moved: number; removed: number; unchanged: number };
 type CarryOverResult = {
   carryOverId: string | null; fromSprint: Sprint; toSprint: Sprint; movedCount: number; issueIds: string[];
+  hiddenCount: number;   // unfinished issues of hidden repositories left out of the carry-over (0 on undo)
 };
 type BacklogPage = { items: BoardIssue[]; total: number; page: number; pageSize: number };
 ```
