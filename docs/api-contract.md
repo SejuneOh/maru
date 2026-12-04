@@ -777,8 +777,11 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   (GitHub, the mirror and idempotency included), and each write's `audit_log` row carries the owner as `member_id` and
   this token as `mcp_client_id`. `change_card` (args: `id`, and any of `status` (`todo`, `in_progress`, `in_review`
   only — closing an issue with `done`/`cancelled` is not available to AI tools), `priority`, `size`) and `add_comment`
-  (args: `issueId`, `body`, up to 60,000 chars). An optional `idempotencyKey` argument dedupes a retry. Creating issues
-  is not in this set yet.
+  (args: `issueId`, `body`, up to 60,000 chars). `create_issue` (args: `repositoryId`, `title` (up to 256 chars), and
+  optional `body`, `labels` (names that already exist in the repository), `assigneeGithubUserIds`, `status` (`todo`,
+  `in_progress`, `in_review`), `priority`, `size`) creates an issue through the same path as `POST /issues`; the
+  result is the 201 issue or the 202 pending body, and an archived repository or unknown label is a tool error. An
+  optional `idempotencyKey` argument dedupes a retry. Deleting or closing issues is not in this set.
 
 ## Sync
 

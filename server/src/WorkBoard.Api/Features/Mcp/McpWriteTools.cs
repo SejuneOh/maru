@@ -8,10 +8,10 @@ namespace WorkBoard.Api.Features.Mcp;
 
 // MCP write tools, visible and runnable only with a write-scope token. They reuse the same write services as the REST
 // endpoints (so GitHub, the mirror, idempotency and the audit row all work the same), acting as the token's owner.
-// Reversible-but-not-easily actions only: change a card's status/priority/size, add a comment. No delete or close.
+// Reversible-but-not-easily actions only: change a card's status/priority/size, add a comment, create an issue. No delete or close.
 internal static class McpWriteTools
 {
-    public static readonly HashSet<string> Names = ["change_card", "add_comment"];
+    public static readonly HashSet<string> Names = ["change_card", "add_comment", "create_issue"];
 
     // MCP may move a card only among open statuses; done and cancelled close the issue on GitHub, which #82 keeps out.
     private static readonly string[] OpenStatuses = ["todo", "in_progress", "in_review"];
@@ -50,6 +50,27 @@ internal static class McpWriteTools
                 required = new[] { "issueId", "body" },
             },
         },
+        new
+        {
+            name = "create_issue",
+            description = "Create a new issue in a repository. It is created on GitHub under the app with the token owner's name. Give the repository UUID and a title. Labels must already exist in the repository. The issue cannot be created as done or cancelled.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    repositoryId = new { type = "string", description = "The repository UUID (see list_repositories)." },
+                    title = new { type = "string", description = "The issue title, at most 256 characters." },
+                    body = new { type = "string", description = "The issue body (optional)." },
+                    labels = new { type = "array", items = new { type = "string" }, description = "Existing label names (optional)." },
+                    assigneeGithubUserIds = new { type = "array", items = new { type = "number" }, description = "GitHub user ids of board members (optional)." },
+                    status = new { type = "string", description = "todo, in_progress or in_review (optional)." },
+                    priority = new { type = "string", description = "urgent, high, normal or low (optional)." },
+                    size = new { type = "string", description = "S, M or L (optional)." },
+                },
+                required = new[] { "repositoryId", "title" },
+            },
+        },
     ];
 
     public static async Task<IdempotentResponse> RunAsync(
@@ -64,6 +85,7 @@ internal static class McpWriteTools
         {
             "change_card" => await ChangeCardAsync(args, services, client, ct),
             "add_comment" => await AddCommentAsync(args, services, client, ct),
+            "create_issue" => await CreateIssueAsync(args, services, client, ct),
             _ => throw new ToolException("unknown write tool"),
         };
     }
@@ -95,6 +117,45 @@ internal static class McpWriteTools
         var (key, hash) = Idem(client, "add_comment", args);
         return await services.GetRequiredService<CommentWrites>().AddAsync(issueId, body, key, hash, ct);
     }
+
+    private static async Task<IdempotentResponse> CreateIssueAsync(
+        JsonElement args, IServiceProvider services, AuthedClient client, CancellationToken ct)
+    {
+        var request = new CreateIssueRequest(
+            Get.Guid(args, "repositoryId"), Get.Str(args, "title"), Get.Str(args, "body"),
+            Strings(args, "labels"), Numbers(args, "assigneeGithubUserIds"),
+            Choice(args, "status", OpenStatuses), Choice(args, "priority", BoardPatch.Priorities), Choice(args, "size", BoardPatch.Sizes));
+        if (NewIssueEndpoints.Validate(request) is not { } valid)
+            throw new ToolException("repositoryId (a UUID) and title are required; check the title, body, label and assignee limits");
+        var (title, labels, assigneeIds) = valid;
+
+        var creation = services.GetRequiredService<IssueCreation>();
+        var target = await services.GetRequiredService<IGitHubWriteTargets>().ResolveAsync(request.RepositoryId!.Value, ct)
+            ?? throw new ToolException("repository not found");
+        if (target.Archived)
+            throw new ToolException(IssueCreation.RepositoryArchived);
+        var assignees = await creation.ResolveAssigneesAsync(assigneeIds, ct)
+            ?? throw new ToolException("assigneeGithubUserIds must all be active board members");
+        var (stored, unknown) = await creation.ResolveLabelsAsync(target.RepositoryId, labels, ct);
+        if (unknown.Count > 0)
+            throw new ToolException($"unknown labels: {string.Join(", ", unknown)}");
+
+        var (key, hash) = Idem(client, "create_issue", args);
+        var body = string.IsNullOrWhiteSpace(request.Body) ? null : request.Body;
+        return await creation.CreateAsync(
+            new NewIssue(target, title, body, stored, assignees, request.Status, request.Priority, request.Size),
+            key, hash, services.GetRequiredService<ILogger<IssueCreation>>(), ct);
+    }
+
+    private static string[]? Strings(JsonElement args, string key) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
+            ? v.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : throw new ToolException($"{key} must be strings")).ToArray()
+            : null;
+
+    private static long[]? Numbers(JsonElement args, string key) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
+            ? v.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt64(out var n) ? n : throw new ToolException($"{key} must be numbers")).ToArray()
+            : null;
 
     // A value from a fixed set, or a ToolException when it is not. Absent is null (the field is left unchanged).
     private static string? Choice(JsonElement args, string key, string[] allowed)
