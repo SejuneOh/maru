@@ -28,8 +28,13 @@ public static class IssueQueries
                 where pr.repository_id = i.repository_id and pr.project_id = @projectId::uuid))
         and (@assignee::text is null or exists (
                select 1 from issue_assignees ia
-                 join github_users gu on gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
-                where ia.issue_id = i.id and lower(gu.login) = lower(@assignee::text)))
+                where ia.issue_id = i.id and (
+                      exists (select 1 from github_users gu
+                               where gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
+                                 and lower(gu.login) = lower(@assignee::text))
+                   or exists (select 1 from members am
+                               where am.tenant_id = ia.tenant_id and am.github_user_id = ia.github_user_id
+                                 and lower(am.github_login) = lower(@assignee::text)))))
         """;
 
     public static async Task<Sprints.BacklogPage> BacklogAsync(TenantSession s, BacklogFilter filter)
@@ -67,8 +72,13 @@ public static class IssueQueries
                     where pr.repository_id = i.repository_id and pr.project_id = @projectId::uuid))
             and (@assignees::text[] is null or exists (
                    select 1 from issue_assignees ia
-                     join github_users gu on gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
-                    where ia.issue_id = i.id and lower(gu.login) = any(@assignees::text[])))
+                    where ia.issue_id = i.id and (
+                          exists (select 1 from github_users gu
+                                   where gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
+                                     and lower(gu.login) = any(@assignees::text[]))
+                       or exists (select 1 from members am
+                                   where am.tenant_id = ia.tenant_id and am.github_user_id = ia.github_user_id
+                                     and lower(am.github_login) = any(@assignees::text[])))))
             and (@labels::text[] is null or exists (
                    select 1 from issue_labels il
                      join labels l on l.id = il.label_id

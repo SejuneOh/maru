@@ -121,4 +121,24 @@ public class NonMemberNamesTests(WebApplicationFactory<Program> factory) : IClas
 
         Assert.Equal(["theirs"], board.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
     }
+
+    [DbFact]
+    public async Task Person_filter_matches_both_the_member_login_and_the_renamed_github_login()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var (oldLogin, userId) = await t.AddMemberAsync("renamed");
+        await t.ExecAsync(
+            "update github_users set login = 'brand-new-login' where tenant_id = @tid and github_user_id = @userId",
+            new { tid = t.Id, userId });
+        await t.AddIssueAsync(repo, title: "theirs", assignee: userId);
+
+        var byOld = await t.GetAsync($"/api/issues?person={oldLogin}");
+        var byNew = await t.GetAsync("/api/issues?person=brand-new-login");
+        var backlogOld = await t.GetAsync($"/api/backlog?person={oldLogin}");
+
+        Assert.Equal(["theirs"], byOld.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], byNew.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], backlogOld.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+    }
 }
