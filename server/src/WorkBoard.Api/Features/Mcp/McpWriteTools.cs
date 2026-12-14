@@ -11,7 +11,7 @@ namespace WorkBoard.Api.Features.Mcp;
 // Reversible-but-not-easily actions only: change a card's status/priority/size, add a comment, create an issue. No delete or close.
 internal static class McpWriteTools
 {
-    public static readonly HashSet<string> Names = ["change_card", "add_comment", "create_issue"];
+    public static readonly HashSet<string> Names = ["change_card", "add_comment", "create_issue", "add_note"];
 
     // MCP may move a card only among open statuses; done and cancelled close the issue on GitHub, which #82 keeps out.
     private static readonly string[] OpenStatuses = ["todo", "in_progress", "in_review"];
@@ -71,6 +71,38 @@ internal static class McpWriteTools
                 required = new[] { "repositoryId", "title" },
             },
         },
+        new
+        {
+            name = "add_note",
+            description = "Leave AI notes on issues. They are stored in Maru only (nothing is written to GitHub) and shown with the issue. Give notes: up to 20 entries, each {issueId, kind}. kind 'note' needs body (at most 4000 characters). kind 'classify' needs label (at most 64 characters, for example a type or area) and may have reason (at most 4000 characters). With dryRun true the entries are only validated and nothing is saved. Either every entry is saved or none.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    notes = new
+                    {
+                        type = "array",
+                        maxItems = 20,
+                        items = new
+                        {
+                            type = "object",
+                            properties = new
+                            {
+                                issueId = new { type = "string", description = "The issue UUID." },
+                                kind = new { type = "string", description = "note or classify." },
+                                body = new { type = "string", description = "The note text (kind note)." },
+                                label = new { type = "string", description = "The classification (kind classify)." },
+                                reason = new { type = "string", description = "Why (kind classify, optional)." },
+                            },
+                            required = new[] { "issueId", "kind" },
+                        },
+                    },
+                    dryRun = new { type = "boolean", description = "Validate only; save nothing." },
+                },
+                required = new[] { "notes" },
+            },
+        },
     ];
 
     public static async Task<IdempotentResponse> RunAsync(
@@ -86,6 +118,7 @@ internal static class McpWriteTools
             "change_card" => await ChangeCardAsync(args, services, client, ct),
             "add_comment" => await AddCommentAsync(args, services, client, ct),
             "create_issue" => await CreateIssueAsync(args, services, client, ct),
+            "add_note" => await AddNoteAsync(args, services, client, ct),
             _ => throw new ToolException("unknown write tool"),
         };
     }
@@ -145,6 +178,17 @@ internal static class McpWriteTools
         return await creation.CreateAsync(
             new NewIssue(target, title, body, stored, assignees, request.Status, request.Priority, request.Size),
             key, hash, services.GetRequiredService<ILogger<IssueCreation>>(), ct);
+    }
+
+    private static async Task<IdempotentResponse> AddNoteAsync(
+        JsonElement args, IServiceProvider services, AuthedClient client, CancellationToken ct)
+    {
+        var notes = AiNoteWrites.Parse(args);
+        var writes = services.GetRequiredService<AiNoteWrites>();
+        if (Get.Bool(args, "dryRun"))
+            return await writes.DryRunAsync(notes, ct);
+        var (key, hash) = Idem(client, "add_note", args);
+        return await writes.AddAsync(notes, key, hash, ct);
     }
 
     private static string[]? Strings(JsonElement args, string key) =>

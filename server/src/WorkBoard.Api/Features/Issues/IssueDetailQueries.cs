@@ -67,6 +67,17 @@ public static class IssueDetailQueries
              order by n.held_at desc
             """, new { id });
 
+        var aiNotes = await s.QueryAsync<AiNoteRow>("""
+            select n.id, n.kind, n.body, n.extra ->> 'label' as label, c.name as client_name,
+                   m.github_login as created_by_login, m.display_name as created_by_name, n.created_at
+              from ai_notes n
+              left join mcp_clients c on c.id = n.mcp_client_id
+              left join members m on m.id = n.member_id
+             where n.issue_id = @id
+             order by n.created_at desc, n.id
+             limit 50
+            """, new { id });
+
         // Sync records closed/reopened without a member, so a member marks a change made on the board.
         var boardChange = await s.QuerySingleOrDefaultAsync<BoardChangeRow>("""
             select e.at, m.github_login, m.display_name
@@ -87,6 +98,11 @@ public static class IssueDetailQueries
                 .Select(p => new PullRequestDto(p.Id, p.Number, p.Title, p.State, p.Draft, p.ReviewRequested, p.HtmlUrl))
                 .ToList(),
             Comments = await CommentsAsync(s, comments, app),
+            AiNotes = aiNotes
+                .Select(n => new AiNoteDto(n.Id, n.Kind, n.Body, n.Label, n.ClientName,
+                    n.CreatedByLogin is null && n.CreatedByName is null ? null : new CommentAuthor(n.CreatedByLogin, n.CreatedByName),
+                    n.CreatedAt))
+                .ToList(),
             MeetingNotes = meetingNotes.Select(n => new LinkedMeetingNote(n.Id, n.Title, n.HeldAt)).ToList(),
             LastBoardChange = boardChange is null
                 ? null
@@ -176,6 +192,18 @@ public static class IssueDetailQueries
         public string? DisplayName { get; set; }
         public string? AuthorLogin { get; set; }
         public string Body { get; set; } = "";
+        public DateTime CreatedAt { get; set; }
+    }
+
+    private sealed class AiNoteRow
+    {
+        public Guid Id { get; set; }
+        public string Kind { get; set; } = "";
+        public string Body { get; set; } = "";
+        public string? Label { get; set; }
+        public string? ClientName { get; set; }
+        public string? CreatedByLogin { get; set; }
+        public string? CreatedByName { get; set; }
         public DateTime CreatedAt { get; set; }
     }
 

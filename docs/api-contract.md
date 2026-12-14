@@ -787,6 +787,15 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   `in_progress`, `in_review`), `priority`, `size`) creates an issue through the same path as `POST /issues`; the
   result is the 201 issue or the 202 pending body, and an archived repository or unknown label is a tool error. An
   optional `idempotencyKey` argument dedupes a retry. Deleting or closing issues is not in this set.
+- **`add_note`** (#254, write scope; migration 0034) leaves AI notes on issues, stored in `ai_notes` and never written to
+  GitHub. Args: `notes` (1 to 20 entries, more is rejected, none is saved) and `dryRun` (true validates only: nothing is
+  saved and the notes come back without ids). Each entry is `{issueId, kind, ...}`. `kind: "note"` needs `body` (1..4000
+  characters). `kind: "classify"` needs `label` (1..64 characters, free text such as a type or an area) and may have
+  `reason` (up to 4000 characters, stored as the body). An unknown kind, a bad entry or an issue that does not exist in
+  the company, or is hidden from the board, is a tool error naming the entry, and then nothing is saved. Result text (the JSON body, like the other write tools): `{dryRun, valid, saved, notes: [{id, issueId, kind, body, label}]}`
+  with `id` null for a dry run. `audit_log` action `ai_note.create` (target the issue) carries the owner as `member_id` and
+  the token as `mcp_client_id`; an optional `idempotencyKey` dedupes a retry. The notes appear as `aiNotes` in
+  `GET /api/issues/{id}` and in the MCP `get_issue` result, as data under the usual warning.
 
 ## Sync
 
@@ -1025,6 +1034,8 @@ type IssueDetail = BoardIssue & {
   comments: { id: string; author: { githubLogin: string | null; displayName: string | null };
               body: string; createdAt: string }[];   // oldest first
   meetingNotes: { id: string; title: string; heldAt: string }[];  // notes with an action item linked to this issue
+  aiNotes: { id, kind: "note" | "classify", body, label: string | null, clientName: string | null,
+             createdBy: { githubLogin, displayName } | null, createdAt }[];  // see add_note; newest first, at most 50
   // newest status/priority/size/closed/reopened event with a member (sync events have none); null if none.
   // Board fields set by POST /api/issues count too, so a new issue created with a status names its creator.
   lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;

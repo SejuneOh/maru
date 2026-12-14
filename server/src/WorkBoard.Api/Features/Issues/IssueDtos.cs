@@ -48,6 +48,9 @@ public sealed record CommentAuthor(string? GithubLogin, string? DisplayName);
 
 public sealed record CommentDto(Guid Id, CommentAuthor Author, string Body, DateTime CreatedAt);
 
+public sealed record AiNoteDto(
+    Guid Id, string Kind, string Body, string? Label, string? ClientName, CommentAuthor? CreatedBy, DateTime CreatedAt);
+
 public sealed record LinkedMeetingNote(Guid Id, string Title, DateTime HeldAt);
 
 public sealed record BoardChangeBy(string? GithubLogin, string? DisplayName);
@@ -66,5 +69,6 @@ public record IssueDetail : BoardIssue
     public IReadOnlyList<PullRequestDto> PullRequests { get; init; } = [];
     public IReadOnlyList<CommentDto> Comments { get; init; } = [];
     public IReadOnlyList<LinkedMeetingNote> MeetingNotes { get; init; } = [];
+    public IReadOnlyList<AiNoteDto> AiNotes { get; init; } = [];
     public BoardChange? LastBoardChange { get; init; }
 }

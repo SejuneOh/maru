@@ -48,6 +48,17 @@ export type Invitation = {
 /** `POST /api/invitations` 201. `token` is shown once (null in an `Idempotency-Key` replay); the link is `/join#<token>`. */
 export type CreatedInvitation = { invitation: Invitation; token: string | null };
 
+/** An AI note: `label` is set for kind "classify" (the reason, if any, is in `body`). */
+export type AiNote = {
+  id: string;
+  kind: "note" | "classify";
+  body: string;
+  label: string | null;
+  clientName: string | null;
+  createdBy: { githubLogin: string | null; displayName: string | null } | null;
+  createdAt: string;
+};
+
 /** An AI tool (MCP client) access token. `token` is returned only once, when it is created. */
 export type McpClient = {
   id: string;
@@ -360,6 +371,8 @@ export type IssueDetail = BoardIssue & {
     createdAt: string;
   }[];
   meetingNotes: { id: string; title: string; heldAt: string }[];
+  /** Notes and classifications AI tools left on the issue (Maru only, newest first, at most 50). */
+  aiNotes: AiNote[];
   /** The newest status, priority or size change someone made on the board; null when nobody has. */
   lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
 };
