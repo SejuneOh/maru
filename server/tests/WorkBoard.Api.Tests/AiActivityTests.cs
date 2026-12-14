@@ -108,4 +108,22 @@ public class AiActivityTests(WebApplicationFactory<Program> factory) : IClassFix
         Assert.Equal("Desk helper", byAi.GetProperty("clientName").GetString());
         Assert.Equal(t.ViewerLogin, byAi.GetProperty("by").GetProperty("githubLogin").GetString());
     }
+
+    [DbFact]
+    public async Task An_issue_created_by_an_ai_tool_with_a_status_is_not_shown_as_changed_on_the_board()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("r"));
+        var (member, client) = await AiToolAsync(t, "Desk helper");
+        var at = DateTime.UtcNow.AddMinutes(-3);
+        await t.ExecAsync(
+            "insert into issue_events (tenant_id, issue_id, kind, to_value, member_id, at) values (@tid, @issue, 'status_set', 'in_progress', @member, @at)",
+            new { tid = t.Id, issue, member, at });
+        await AuditAsync(t, issue, member, client, "issue.create", at: at);
+
+        var change = (await t.GetAsync($"/api/issues/{issue}")).GetProperty("lastBoardChange");
+
+        Assert.Equal("ai_tool", change.GetProperty("via").GetString());
+        Assert.Equal("Desk helper", change.GetProperty("clientName").GetString());
+    }
 }

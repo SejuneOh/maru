@@ -77,9 +77,11 @@ public static class IssueDetailQueries
              order by n.created_at desc, n.id
              limit 50
             """, new { id });
+        var aiNoteCount = await s.QuerySingleOrDefaultAsync<int>("select count(*)::int from ai_notes where issue_id = @id", new { id });
 
         // Sync records closed/reopened without a member, so a member marks a change made on the board.
-        // Every board change writes one issue.board_update audit row at or after its event (closed/reopened are
+        // Every board change writes one issue.board_update audit row (an issue created with a status, priority or size
+        // writes issue.create) at or after its event (closed/reopened are
         // mirrored before the audit row is written); its mcp_client_id says whether an AI tool made the change.
         var boardChange = await s.QuerySingleOrDefaultAsync<BoardChangeRow>("""
             select e.at, m.github_login, m.display_name, a.mcp_client_id is not null as via_ai_tool, c.name as client_name
@@ -88,7 +90,7 @@ public static class IssueDetailQueries
               left join lateral (
                 select a.mcp_client_id
                   from audit_log a
-                 where a.target_type = 'issue' and a.target_id = e.issue_id and a.action = 'issue.board_update'
+                 where a.target_type = 'issue' and a.target_id = e.issue_id and a.action in ('issue.board_update', 'issue.create')
                    and a.member_id = e.member_id and a.created_at >= e.at
                  order by a.created_at, a.id
                  limit 1
@@ -109,6 +111,7 @@ public static class IssueDetailQueries
                 .Select(p => new PullRequestDto(p.Id, p.Number, p.Title, p.State, p.Draft, p.ReviewRequested, p.HtmlUrl))
                 .ToList(),
             Comments = await CommentsAsync(s, comments, app),
+            AiNoteCount = aiNoteCount,
             AiNotes = aiNotes
                 .Select(n => new AiNoteDto(n.Id, n.Kind, n.Body, n.Label, n.ClientName,
                     n.CreatedByLogin is null && n.CreatedByName is null ? null : new CommentAuthor(n.CreatedByLogin, n.CreatedByName),

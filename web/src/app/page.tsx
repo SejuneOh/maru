@@ -936,7 +936,6 @@ const KIND_DOT: Record<ActivityKind, string | null> = {
   meeting_note: null,
 };
 
-/** Keep the feed card short by default; the rest (the API returns at most 12) open on demand. */
 /** What AI tools noted or changed in the last 24 hours. The text is untrusted, so it stays plain text. */
 function AiActivity({ items }: { items: Overview["aiActivity"] }) {
   const { open } = useIssuePanel();
@@ -983,6 +982,7 @@ function AiActivity({ items }: { items: Overview["aiActivity"] }) {
   );
 }
 
+/** Keep the feed card short by default; the rest (the API returns at most 12) open on demand. */
 const ACTIVITY_LIMIT = 6;
 
 function Activity({ o }: { o: O }) {

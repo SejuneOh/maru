@@ -800,7 +800,10 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   the company, or is hidden from the board, is a tool error naming the entry, and then nothing is saved. Result text (the JSON body, like the other write tools): `{dryRun, valid, saved, notes: [{id, issueId, kind, body, label}]}`
   with `id` null for a dry run. `audit_log` action `ai_note.create` (target the issue) carries the owner as `member_id` and
   the token as `mcp_client_id`; an optional `idempotencyKey` dedupes a retry. The notes appear as `aiNotes` in
-  `GET /api/issues/{id}` and in the MCP `get_issue` result, as data under the usual warning.
+  `GET /api/issues/{id}` (the newest 50, full text, with `aiNoteCount` for the total) and in the MCP `get_issue` result, as
+  data under the usual warning. Because an MCP answer is capped at `Mcp:MaxResponseBytes`, `get_issue` returns only the newest
+  `aiNotes` (argument, 0-20, default 5; more is a tool error), each text cut at 500 characters with `bodyTruncated: true`;
+  `aiNoteCount` still gives the total.
 
 ## Sync
 
@@ -1050,10 +1053,11 @@ type IssueDetail = BoardIssue & {
               body: string; createdAt: string }[];   // oldest first
   meetingNotes: { id: string; title: string; heldAt: string }[];  // notes with an action item linked to this issue
   aiNotes: { id, kind: "note" | "classify", body, label: string | null, clientName: string | null,
-             createdBy: { githubLogin, displayName } | null, createdAt }[];  // see add_note; newest first, at most 50
+             createdBy: { githubLogin, displayName } | null, createdAt, bodyTruncated: boolean }[];  // see add_note; newest first, at most 50
+  aiNoteCount: number;   // all notes of the issue, not only the ones in aiNotes
   // newest status/priority/size/closed/reopened event with a member (sync events have none); null if none.
   // Board fields set by POST /api/issues count too, so a new issue created with a status names its creator.
-  // via "ai_tool": an AI tool made the change for `by` (the issue.board_update audit row of that change has an mcp_client_id);
+  // via "ai_tool": an AI tool made the change for `by` (the issue.board_update or, for a new issue, issue.create audit row of that change has an mcp_client_id);
   // clientName is the tool's name, null for "board".
   lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null };
                      via: "board" | "ai_tool"; clientName: string | null } | null;

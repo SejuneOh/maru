@@ -57,6 +57,8 @@ export type AiNote = {
   clientName: string | null;
   createdBy: { githubLogin: string | null; displayName: string | null } | null;
   createdAt: string;
+  /** Always false here; the MCP `get_issue` cuts long notes and sets it. */
+  bodyTruncated: boolean;
 };
 
 /** An AI tool (MCP client) access token. `token` is returned only once, when it is created. */
@@ -373,8 +375,12 @@ export type IssueDetail = BoardIssue & {
   meetingNotes: { id: string; title: string; heldAt: string }[];
   /** Notes and classifications AI tools left on the issue (Maru only, newest first, at most 50). */
   aiNotes: AiNote[];
-  /** The newest status, priority or size change someone made on the board; null when nobody has. */
-  /** `via: "ai_tool"` when an AI tool made the change for `by`; `clientName` is that tool's name (null if the token is gone). */
+  /** How many AI notes the issue has in all (`aiNotes` holds the newest 50). */
+  aiNoteCount: number;
+  /**
+   * The newest status, priority or size change someone made on the board; null when nobody has.
+   * `via: "ai_tool"` when an AI tool made the change for `by`; `clientName` is that tool's name (null if the token is gone).
+   */
   lastBoardChange: {
     at: string;
     by: { githubLogin: string | null; displayName: string | null };

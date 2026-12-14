@@ -387,4 +387,42 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         Assert.Equal(0, await t.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = t.Id }));
         Assert.Equal(0, await other.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = other.Id }));
     }
+
+    [DbFact]
+    public async Task Get_issue_shortens_ai_notes_so_many_long_notes_do_not_exceed_the_result_size()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, clientId) = await SeedTokenAsync(t, "read");
+        var long4000 = new string('가', 4000);
+        for (var i = 0; i < 30; i++)
+            await t.ExecAsync(
+                "insert into ai_notes (tenant_id, issue_id, kind, body, mcp_client_id, created_at) values (@tid, @issue, 'note', @body, @clientId, now() - make_interval(mins => @i))",
+                new { tid = t.Id, issue, body = long4000, clientId, i });
+        var c = Client(token);
+
+        var (isError, data, text) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue }));
+
+        Assert.False(isError, text);
+        var detail = data.GetProperty("data");
+        Assert.Equal(30, detail.GetProperty("aiNoteCount").GetInt32());
+        var notes = detail.GetProperty("aiNotes").EnumerateArray().ToList();
+        Assert.Equal(5, notes.Count);
+        Assert.All(notes, n =>
+        {
+            Assert.Equal(500, n.GetProperty("body").GetString()!.Length);
+            Assert.True(n.GetProperty("bodyTruncated").GetBoolean());
+        });
+
+        var (_, none, _) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue, aiNotes = 0 }));
+        Assert.Equal(0, none.GetProperty("data").GetProperty("aiNotes").GetArrayLength());
+        var (tooMany, _, _) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue, aiNotes = 21 }));
+        Assert.True(tooMany);
+
+        // The screen still gets the newest 50 in full.
+        var rest = await t.GetAsync($"/api/issues/{issue}");
+        Assert.Equal(30, rest.GetProperty("aiNotes").GetArrayLength());
+        Assert.Equal(4000, rest.GetProperty("aiNotes")[0].GetProperty("body").GetString()!.Length);
+        Assert.False(rest.GetProperty("aiNotes")[0].GetProperty("bodyTruncated").GetBoolean());
+    }
 }
