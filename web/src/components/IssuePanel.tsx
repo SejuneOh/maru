@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, ISSUES_CHANGED_EVENT, newIdempotencyKey, setAssignees, useApi } from "@/lib/api";
 import { editIssue, useEditPhase, useEditedIssue } from "@/lib/boardEdits";
 import { type Dict, useFormat, useT } from "@/lib/i18n";
-import { daysSince, isStale, safeHttpUrl } from "@/lib/labels";
+import { STALE_DAYS, daysSince, isStale, safeHttpUrl } from "@/lib/labels";
 import { useSettings } from "@/lib/me";
 import { isTyping } from "./useShortcuts";
 import type { CreatedIssue, IssueDetail, Member, PostedComment, Priority, Size } from "@/lib/types";
@@ -216,7 +216,11 @@ export function IssuePanel() {
                     ) : (
                       shown.status === "cancelled" && <span className="text-small text-muted">{t.cancelledHint}</span>
                     )}
-                    {isStale(shown) && <Flag>{t.common.stalledFor(daysSince(shown.updatedAt))}</Flag>}
+                    {isStale(shown) && (
+                      <span className="tag" title={t.common.staleHint(STALE_DAYS)}>
+                        {t.common.stalledFor(daysSince(shown.updatedAt))}
+                      </span>
+                    )}
                   </dd>
                   <dt className="text-muted">{p.assignees}</dt>
                   <dd className="flex flex-wrap items-center gap-2">
