@@ -36,12 +36,15 @@ public static class OverviewQueries
                    count(*) filter (where i.state = 'open' and st.status = 'in_review')::int as in_review,
                    count(*) filter (where i.state = 'open'
                                       and i.github_updated_at < now() - make_interval(days => @staleDays))::int as stale,
+                   floor(extract(epoch from now() - min(i.github_updated_at) filter (
+                       where i.state = 'open' and i.github_updated_at < now() - make_interval(days => @staleDays))) / 86400)::int
+                       as stale_oldest_days,
                    count(*) filter (where st.status = 'done' and i.closed_at >= {WeekStartSql})::int as done_this_week
               from issues i
               join issue_status st on st.issue_id = i.id
               join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
             """, new { staleDays = StaleDays }))!;
-        return new OverviewCounts(c.Open, c.InProgress, c.InReview, c.Stale, c.DoneThisWeek);
+        return new OverviewCounts(c.Open, c.InProgress, c.InReview, c.Stale, c.StaleOldestDays, c.DoneThisWeek);
     }
 
     // ---- attention ----
@@ -397,6 +400,7 @@ public static class OverviewQueries
         public int InProgress { get; set; }
         public int InReview { get; set; }
         public int Stale { get; set; }
+        public int? StaleOldestDays { get; set; }
         public int DoneThisWeek { get; set; }
     }
 

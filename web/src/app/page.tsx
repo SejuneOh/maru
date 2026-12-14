@@ -17,7 +17,6 @@ import {
   clearNotes,
   headlineClauses,
   isEmptyTeam,
-  longestIdleDays,
   oldestWaitDays,
   sprintCalendar,
 } from "@/lib/overview";
@@ -158,7 +157,7 @@ function Stats({ o }: { o: Overview }) {
   const st = t.overview.stats;
   const moving = o.people.filter((p) => p.inProgress > 0).length;
   const wait = oldestWaitDays(o);
-  const idle = longestIdleDays(o);
+  const idle = o.counts.staleOldestDays;
   const finishers = o.people
     .filter((p) => p.doneThisWeek > 0)
     .sort((a, b) => b.doneThisWeek - a.doneThisWeek)
@@ -441,13 +440,13 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
   );
 }
 
-/** One quiet line for stale work: how many, the longest idle time when it is exact, and the board's stale filter. */
+/** One quiet line for stale work: how many, the longest idle time, and the board's stale filter. */
 function StaleSummary({ o }: { o: Overview }) {
   const t = useT();
   const at = t.overview.attention;
   const n = o.counts.stale;
   if (n === 0) return null;
-  const idle = longestIdleDays(o);
+  const idle = o.counts.staleOldestDays;
   return (
     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule px-5 py-4 text-small text-ink-soft">
       <span className="inline-flex items-center gap-1.5">

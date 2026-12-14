@@ -591,7 +591,8 @@ export type ActivityKind = "comment" | "pr_opened" | "pr_review_requested" | "pr
 /** `GET /api/overview`. doneThisWeek counts from Monday 00:00 Asia/Seoul; sprint dates are yyyy-MM-dd. */
 export type Overview = {
   generatedAt: string;
-  counts: { open: number; inProgress: number; inReview: number; stale: number; doneThisWeek: number };
+  /** `staleOldestDays`: whole days since the oldest stale issue changed, over the same issues as `stale`; null when none. */
+  counts: { open: number; inProgress: number; inReview: number; stale: number; staleOldestDays: number | null; doneThisWeek: number };
   attention: {
     urgent: { issue: OverviewIssueRef; notStarted: boolean }[];
     reviewWaiting: {

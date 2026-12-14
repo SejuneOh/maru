@@ -29,7 +29,8 @@ public sealed record Attention(
     IReadOnlyList<ActionItemWithoutIssue> ActionItemsWithoutIssue,
     AttentionTotals Totals);
 
-public sealed record OverviewCounts(int Open, int InProgress, int InReview, int Stale, int DoneThisWeek);
+/// <param name="StaleOldestDays">Whole days since the oldest stale issue last changed; null when nothing is stale.</param>
+public sealed record OverviewCounts(int Open, int InProgress, int InReview, int Stale, int? StaleOldestDays, int DoneThisWeek);
 
 public sealed record OverviewPerson(
     Member Member, int Todo, int InProgress, int InReview, int DoneThisWeek, bool Overloaded,

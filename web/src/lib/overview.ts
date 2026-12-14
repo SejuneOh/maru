@@ -53,18 +53,6 @@ export function oldestWaitDays(o: Overview): number | null {
   return waits.length ? Math.max(...waits) : null;
 }
 
-/**
- * Longest idle time over every stale issue, or null when the response cannot give it exactly.
- * `attention.stale` is capped but oldest first, so its first entry is the oldest of that group. The group
- * leaves out stale issues already listed under urgent, review waiting or unassigned; when any are left out
- * (`counts.stale` is larger), one of them may be older, so there is no exact answer.
- */
-export function longestIdleDays(o: Overview): number | null {
-  const listed = o.attention.stale;
-  if (listed.length === 0 || o.counts.stale !== o.attention.totals.stale) return null;
-  return Math.max(...listed.map((s) => s.idleDays));
-}
-
 /** `yyyy-MM-dd` as a local date, so the sprint calendar does not shift with the UTC offset. */
 export function parseDay(day: string): Date {
   const [y, m, d] = day.split("-").map(Number);
