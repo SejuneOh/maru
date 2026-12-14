@@ -333,7 +333,7 @@ Settings `GitHub:App:AppId`, `ClientId`, `ClientSecret`, `PrivateKeyPath`, `Slug
 | Name | Meaning |
 | --- | --- |
 | `projectId` | only issues in repositories of this project. Not a uuid → `400 {"error": "invalid_projectId"}` |
-| `person` | only issues assigned to any of these GitHub logins (comma list, case-insensitive; members and non-member assignees alike) |
+| `person` | only issues assigned to any of these GitHub logins (comma list, case-insensitive; matched on the assignee's GitHub login, so non-members and members who left are included) |
 | `assignee` | alias of `person`; if both are given, `person` wins |
 | `status` | comma list of `todo`, `in_progress`, `in_review`, `done`, `cancelled` (derived status). Any other value, or an empty list → `400 {"error": "invalid_status"}` |
 | `stale` | `true` keeps only open issues whose `updatedAt` is 7 or more days old. `false` or absent: no filter. Not `true`/`false` → `400 {"error": "invalid_stale"}` |

@@ -344,7 +344,7 @@ public class AssigneesAndCommentsTests(WebApplicationFactory<Program> factory) :
         var c = await CardAsync(t);
         var (mallory, malloryId) = await t.AddMemberAsync("mallory");
         var text = "hi" + GitHubWriter.Footer(t.ViewerLogin);
-        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @id, @login)",
+        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @id, @login) on conflict do nothing",
             new { tid = t.Id, id = malloryId, login = mallory });
         await t.ExecAsync("""
             insert into comments (tenant_id, issue_id, github_comment_id, author_github_id, body, github_created_at, github_updated_at)

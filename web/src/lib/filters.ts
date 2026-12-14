@@ -101,7 +101,7 @@ export function applyFilters(issues: BoardIssue[], f: BoardFilters): BoardIssue[
     (i) =>
       (f.statuses.length === 0 || f.statuses.includes(i.status)) &&
       (!f.stale || isStale(i)) &&
-      (f.people.length === 0 || i.assignees.some((a) => f.people.includes(a.githubLogin))) &&
+      (f.people.length === 0 || i.assignees.some((a) => f.people.some((p) => p.toLowerCase() === a.githubLogin.toLowerCase()))) &&
       (!f.sprint || i.sprint?.id === f.sprint) &&
       (f.labels.length === 0 || i.labels.some((l) => f.labels.includes(l.name))) &&
       (!f.repository || i.repository.id === f.repository) &&

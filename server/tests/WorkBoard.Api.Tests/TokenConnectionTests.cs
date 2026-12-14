@@ -588,7 +588,7 @@ public class TokenConnectionTests : IClassFixture<WebApplicationFactory<Program>
             new { tid = t.Id, cid = t.ConnectionId, owner, ownerId });
         var repo = await t.AddRepoAsync("api");
         var issue = await t.AddIssueAsync(repo);
-        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @ownerId, @owner)", new { tid = t.Id, ownerId, owner });
+        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @ownerId, @owner) on conflict do nothing", new { tid = t.Id, ownerId, owner });
         await t.ExecAsync("update issues set author_github_id = @ownerId, body = @body where id = @issue",
             new { ownerId, issue, body = "hello" + GitHubWriter.Footer("carol") + "\n" + GitHubWriter.CreateMarker("abc") });
         using var client = _factory.CreateClient().WithDevUser(t.ViewerLogin);

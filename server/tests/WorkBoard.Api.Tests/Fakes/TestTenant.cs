@@ -73,6 +73,9 @@ public sealed class TestTenant : IAsyncDisposable
         await ExecAsync(
             "insert into members (tenant_id, github_user_id, github_login, display_name) values (@tid, @userId, @login, @name)",
             new { tid = Id, userId, login, name });
+        await ExecAsync(
+            "insert into github_users (tenant_id, github_user_id, login, name) values (@tid, @userId, @login, @name) on conflict do nothing",
+            new { tid = Id, userId, login, name });
         return (login, userId);
     }
 
