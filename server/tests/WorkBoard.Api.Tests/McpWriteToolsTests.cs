@@ -4,6 +4,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using WorkBoard.Api.Infrastructure.GitHub;
+using WorkBoard.Api.Infrastructure.Sync;
 using WorkBoard.Api.Tests.Fakes;
 
 namespace WorkBoard.Api.Tests;
@@ -17,6 +21,54 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         var c = _factory.CreateClient();
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return c;
+    }
+
+    private sealed class FakeWriter : IGitHubWriter
+    {
+        public int Calls;
+        public string? Actor;
+        public List<string> Labels = [];
+        private int _number = 100;
+
+        public Task<SourceIssue> CreateIssueAsync(GitHubRepoRef repo, string actorLogin, string title, string? body,
+            IReadOnlyList<string> labels, IReadOnlyList<string> assignees, CancellationToken ct, string? marker = null)
+        {
+            Interlocked.Increment(ref Calls);
+            Actor = actorLogin;
+            Labels = [.. labels];
+            var n = Interlocked.Increment(ref _number);
+            return Task.FromResult(new SourceIssue(TestTenant.NextId(), "node" + n, n, title, body, null, "open", null,
+                new SourceUser(9, "app[bot]", null, null), DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow,
+                $"https://x/{repo.Name}/{n}", null,
+                labels.Select(l => new SourceLabel(null, null, l, "ededed", null)).ToList(), [], null, null));
+        }
+
+        public Task<SourceIssue?> FindCreatedIssueAsync(GitHubRepoRef repo, string marker, DateTimeOffset since, CancellationToken ct) => Task.FromResult<SourceIssue?>(null);
+        public Task<SourceIssue> SetAssigneesAsync(GitHubRepoRef repo, int number, IReadOnlyList<string> assignees, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SourceComment> AddCommentAsync(GitHubRepoRef repo, string actorLogin, int number, string body, CancellationToken ct, string? marker = null) => throw new NotSupportedException();
+        public Task<SourceComment?> FindCreatedCommentAsync(GitHubRepoRef repo, int number, string marker, DateTimeOffset since, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SourceIssue> CloseIssueAsync(GitHubRepoRef repo, int number, IssueCloseReason reason, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SourceIssue> ReopenIssueAsync(GitHubRepoRef repo, int number, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private HttpClient Client(string token, FakeWriter writer)
+    {
+        var c = _factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.RemoveAll<IGitHubWriter>();
+            s.AddSingleton<IGitHubWriter>(writer);
+        })).CreateClient();
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return c;
+    }
+
+    private static async Task<Guid> ConnectedRepoAsync(TestTenant t, string name = "api")
+    {
+        await t.ExecAsync("update github_connections set installation_id = @i where id = @id and installation_id is null",
+            new { i = TestTenant.NextId(), id = t.ConnectionId });
+        var repo = await t.AddRepoAsync(name);
+        await t.ExecAsync("update repositories set full_name = @fullName where id = @repo", new { fullName = $"org-{t.Suffix}/{name}", repo });
+        return repo;
     }
 
     private static async Task<(string Token, Guid Id)> SeedTokenAsync(TestTenant t, string scope)
@@ -61,10 +113,20 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         var names = await ToolNamesAsync(c);
         Assert.DoesNotContain("change_card", names);
         Assert.DoesNotContain("add_comment", names);
+        Assert.DoesNotContain("create_issue", names);
 
         // Calling one is "Unknown tool" (a JSON-RPC error), never executed.
         var body = await (await CallAsync(c, "change_card", new { id = Guid.NewGuid(), status = "in_progress" })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(-32602, body.GetProperty("error").GetProperty("code").GetInt32());
+
+        // create_issue is not run either: no GitHub call, no issue row.
+        var writer = new FakeWriter();
+        var readOnly = Client(token, writer);
+        var repo = await ConnectedRepoAsync(t);
+        var create = await (await CallAsync(readOnly, "create_issue", new { repositoryId = repo.ToString(), title = "nope" })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(-32602, create.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(0, writer.Calls);
+        Assert.Equal(0, await t.ScalarAsync<int>("select count(*)::int from issues where tenant_id = @tid", new { tid = t.Id }));
     }
 
     [DbFact]
@@ -75,6 +137,7 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         var names = await ToolNamesAsync(Client(token));
         Assert.Contains("change_card", names);
         Assert.Contains("add_comment", names);
+        Assert.Contains("create_issue", names);
         Assert.Contains("list_issues", names); // read tools are still there
     }
 
@@ -126,5 +189,58 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         var closing = await ResultAsync(await CallAsync(c, "change_card", new { id = issue.ToString(), status = "done" }));
         Assert.True(closing.GetProperty("isError").GetBoolean());
         Assert.Equal(0, await t.ScalarAsync<int>("select count(*) from board_fields where issue_id = @i", new { i = issue }));
+    }
+
+    [DbFact]
+    public async Task Create_issue_creates_once_per_key_and_records_the_mcp_client()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var repo = await ConnectedRepoAsync(t);
+        await t.ExecAsync("insert into labels (tenant_id, repository_id, github_label_id, name) values (@tid, @repo, @gid, 'Bug')",
+            new { tid = t.Id, repo, gid = TestTenant.NextId() });
+        var (token, clientId) = await SeedTokenAsync(t, "write");
+        var writer = new FakeWriter();
+        var c = Client(token, writer);
+        var args = new { repositoryId = repo.ToString(), title = "From MCP", body = "details", labels = new[] { "bug" }, priority = "high", idempotencyKey = "k1" };
+
+        var first = await ResultAsync(await CallAsync(c, "create_issue", args));
+        var second = await ResultAsync(await CallAsync(c, "create_issue", args));
+
+        Assert.False(first.GetProperty("isError").GetBoolean());
+        var created = JsonSerializer.Deserialize<JsonElement>(first.GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.Equal("From MCP", created.GetProperty("title").GetString());
+        var replay = JsonSerializer.Deserialize<JsonElement>(second.GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.Equal(created.GetProperty("id").GetGuid(), replay.GetProperty("id").GetGuid());
+        Assert.Equal(1, writer.Calls);
+        Assert.Equal(["Bug"], writer.Labels);
+        Assert.Equal(t.ViewerLogin, writer.Actor);
+
+        var id = created.GetProperty("id").GetGuid();
+        Assert.Equal("high", await t.ScalarAsync<string?>("select priority from board_fields where issue_id = @id", new { id }));
+        Assert.Equal(clientId, await t.ScalarAsync<Guid?>(
+            "select mcp_client_id from audit_log where action = 'issue.create' and target_id = @id", new { id }));
+    }
+
+    [DbFact]
+    public async Task Create_issue_rejects_bad_input_without_calling_github()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var repo = await ConnectedRepoAsync(t);
+        var (token, _) = await SeedTokenAsync(t, "write");
+        var writer = new FakeWriter();
+        var c = Client(token, writer);
+
+        foreach (var args in new object[]
+        {
+            new { repositoryId = repo.ToString() },
+            new { repositoryId = repo.ToString(), title = "x", status = "done" },
+            new { repositoryId = repo.ToString(), title = "x", labels = new[] { "missing" } },
+            new { repositoryId = Guid.NewGuid().ToString(), title = "x" },
+        })
+        {
+            var result = await ResultAsync(await CallAsync(c, "create_issue", args));
+            Assert.True(result.GetProperty("isError").GetBoolean());
+        }
+        Assert.Equal(0, writer.Calls);
     }
 }

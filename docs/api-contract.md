@@ -289,9 +289,13 @@ connections that existed before this feature start with nothing selected (migrat
 another connection (e.g. reconnected with the App), `sync_enabled` is reset from the new connection: App enabled, token
 disabled until imported. A deselected repository keeps its
 mirrored rows, stops syncing, and its issues drop out of `issue_status`, so board lists, search, milestones, overview and
-project views no longer show them. Sprint carry-over, its undo guard and `sprint_daily` read `issue_status_all` (same status, no visibility rule), so
-hiding a repository never strands issues in a sprint or changes recorded scope. Selecting it again shows them again and the next run catches up from its last
+project views no longer show them. Sprint carry-over reads `issue_status`, so it does not move issues of a hidden repository: they stay in their
+original sprint and the carry-over result returns their count as `hiddenCount`. Its undo guard and `sprint_daily` read
+`issue_status_all` (same status, no visibility rule), so hiding a repository never changes recorded scope. Selecting it again shows them again and the next run catches up from its last
 `last_synced_at`. Projects keep their links to deselected repositories, which the project views hide.
+An archived repository (`repositories.archived`: archived on GitHub, or set aside by the sync when another repository took its name) is
+hidden the same way (migration 0032), including from `GET /api/repositories` and the MCP `list_repositories`; the new-issue repository
+list still shows it, marked archived.
 Errors: `400 invalid_request`, `403 admin_only`, `404 not_found`, `409 credential_missing` (stored token missing or
 rejected by GitHub), `422 unknown_repository` (also `ids`), `422 unknown_team` (also `slugs`), `429 github_rate_limited`,
 `502 github_unavailable` (also a GitHub timeout). `audit_log` actions: `connection.org_import`, `connection.org_repositories_update`.
@@ -328,14 +332,14 @@ Settings `GitHub:App:AppId`, `ClientId`, `ClientSecret`, `PrivateKeyPath`, `Slug
 
 | Name | Meaning |
 | --- | --- |
-| `projectId` | only issues in repositories of this project |
-| `person` | only issues assigned to any of these GitHub logins (comma list) |
+| `projectId` | only issues in repositories of this project. Not a uuid → `400 {"error": "invalid_projectId"}` |
+| `person` | only issues assigned to any of these GitHub logins (comma list, case-insensitive; matched on the assignee's current GitHub login or, for a member, the login stored on the member, so non-members, members who left and a member's previous login are included) |
 | `assignee` | alias of `person`; if both are given, `person` wins |
 | `status` | comma list of `todo`, `in_progress`, `in_review`, `done`, `cancelled` (derived status). Any other value, or an empty list → `400 {"error": "invalid_status"}` |
-| `stale` | `true` keeps only open issues whose `updatedAt` is 7 or more days old. `false` or absent: no filter |
-| `sprint` | only issues in this sprint (uuid) |
+| `stale` | `true` keeps only open issues whose `updatedAt` is 7 or more days old. `false` or absent: no filter. Not `true`/`false` → `400 {"error": "invalid_stale"}` |
+| `sprint` | only issues in this sprint (uuid). Malformed → `400 {"error": "invalid_sprint"}` |
 | `label` | only issues carrying any of these label names (comma list; labels repeat per repository, so filtering is by name) |
-| `repository` | only issues in this repository (uuid) |
+| `repository` | only issues in this repository (uuid). Malformed → `400 {"error": "invalid_repository"}` |
 | `doneSince` | `week` keeps only issues closed since Monday 00:00 in Asia/Seoul (same boundary as the overview's `doneThisWeek`); open issues are dropped and `doneWithinDays` is ignored. Any other value → `400 {"error": "invalid_doneSince"}` |
 | `scope` | `all` includes every closed issue regardless of `doneWithinDays` (use it for progress over all issues). Any other value → `400 {"error": "invalid_scope"}` |
 | `doneWithinDays` | closed issues are included only if closed within N days, integer 0..365 (default 14). Ignored when `scope=all`. Out of range → `400 {"error": "invalid_doneWithinDays"}` |
@@ -645,11 +649,13 @@ tenant transaction (no cache). Rules:
   and status not `done`; always empty when the tenant has priorities disabled.
 - `counts.doneThisWeek` and `people[].doneThisWeek` count issues closed since Monday 00:00 in Asia/Seoul
   (not a rolling 7 days).
-- `attention` groups are ordered urgent, reviewWaiting, stale, unassigned. An issue shows only in the first group
+- `attention` groups are ordered urgent, reviewWaiting, unassigned, stale. An issue shows only in the first group
   it belongs to; each group is capped at 5, oldest first; `totals` are counted after de-duplication and before the cap.
   `totals.urgentNotStarted` is the number of listed-urgent issues whose status is `todo`.
   `counts.stale` is every stale open issue; `attention.totals.stale` only counts stale issues not already shown
-  in an earlier group (urgent, reviewWaiting), so it can be smaller.
+  in an earlier group (urgent, reviewWaiting, unassigned), so it can be smaller.
+  `counts.staleOldestDays` is the whole days since the oldest stale open issue's `updatedAt`, over the same issues as
+  `counts.stale`; `null` when `counts.stale` is 0.
   Epics are excluded from `unassigned`.
 - `reviewWaiting` lists open PRs with review requested that are linked to an open issue (one entry per issue, the
   longest waiting PR). `waitingSince` is the PR's `github_updated_at`, so it is **approximate**: it moves whenever the PR
@@ -765,7 +771,7 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
 - **Hardening**: the `Host` header must be in `Mcp:AllowedHosts` (default localhost only, so a DNS-rebinding host is
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
-- **Read tools**: `list_issues` (filters: status, person, label, stale, doneWithinDays, limit), `get_issue` (by UUID),
+- **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
   `search` (text, ≥2 chars), `get_overview`, `list_sprints`, `list_meeting_notes` (optional projectId),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is
@@ -776,8 +782,11 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   (GitHub, the mirror and idempotency included), and each write's `audit_log` row carries the owner as `member_id` and
   this token as `mcp_client_id`. `change_card` (args: `id`, and any of `status` (`todo`, `in_progress`, `in_review`
   only — closing an issue with `done`/`cancelled` is not available to AI tools), `priority`, `size`) and `add_comment`
-  (args: `issueId`, `body`, up to 60,000 chars). An optional `idempotencyKey` argument dedupes a retry. Creating issues
-  is not in this set yet.
+  (args: `issueId`, `body`, up to 60,000 chars). `create_issue` (args: `repositoryId`, `title` (up to 256 chars), and
+  optional `body`, `labels` (names that already exist in the repository), `assigneeGithubUserIds`, `status` (`todo`,
+  `in_progress`, `in_review`), `priority`, `size`) creates an issue through the same path as `POST /issues`; the
+  result is the 201 issue or the 202 pending body, and an archived repository or unknown label is a tool error. An
+  optional `idempotencyKey` argument dedupes a retry. Deleting or closing issues is not in this set.
 
 ## Sync
 
@@ -866,7 +875,7 @@ type StatusCounts = { todo: number; inProgress: number; inReview: number; done: 
 
 type Overview = {
   generatedAt: string;
-  counts: { open: number; inProgress: number; inReview: number; stale: number; doneThisWeek: number };
+  counts: { open: number; inProgress: number; inReview: number; stale: number; staleOldestDays: number | null; doneThisWeek: number };
   attention: {
     urgent: { issue: OverviewIssueRef; notStarted: boolean }[];
     reviewWaiting: { issue: OverviewIssueRef; pullRequest: { number: number; title: string;
@@ -921,6 +930,7 @@ type SprintList = { current: Sprint[]; upcoming: Sprint[]; past: Sprint[] };
 type SprintIssuesResult = { sprint: Sprint; added: number; moved: number; removed: number; unchanged: number };
 type CarryOverResult = {
   carryOverId: string | null; fromSprint: Sprint; toSprint: Sprint; movedCount: number; issueIds: string[];
+  hiddenCount: number;   // unfinished issues of hidden repositories left out of the carry-over (0 on undo)
 };
 type BacklogPage = { items: BoardIssue[]; total: number; page: number; pageSize: number };
 ```

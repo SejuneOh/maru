@@ -13,7 +13,8 @@ public sealed record SprintList(IReadOnlyList<Sprint> Current, IReadOnlyList<Spr
 public sealed record SprintIssuesResult(Sprint Sprint, int Added, int Moved, int Removed, int Unchanged);
 
 public sealed record CarryOverResult(
-    Guid? CarryOverId, Sprint FromSprint, Sprint ToSprint, int MovedCount, IReadOnlyList<Guid> IssueIds);
+    Guid? CarryOverId, Sprint FromSprint, Sprint ToSprint, int MovedCount, IReadOnlyList<Guid> IssueIds,
+    int HiddenCount = 0);
 
 public sealed record BacklogPage(IReadOnlyList<BoardIssue> Items, int Total, int Page, int PageSize);
 

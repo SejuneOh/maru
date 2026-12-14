@@ -112,7 +112,7 @@ public static class NewIssueEndpoints
             key, hash, log, ct);
     }
 
-    private static (string Title, string[] Labels, long[] AssigneeIds)? Validate(CreateIssueRequest? r)
+    internal static (string Title, string[] Labels, long[] AssigneeIds)? Validate(CreateIssueRequest? r)
     {
         if (r is not { RepositoryId: { } repositoryId } || repositoryId == Guid.Empty)
             return null;

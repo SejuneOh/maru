@@ -42,6 +42,42 @@ public class OverviewTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [DbFact]
+    public async Task Stale_oldest_days_is_the_oldest_stale_issue_in_every_group_and_scope()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var hidden = await t.AddRepoAsync("hidden");
+        var archived = await t.AddRepoAsync("archived");
+        await t.ExecAsync("update repositories set sync_enabled = false where id = @hidden", new { hidden });
+        await t.ExecAsync("update repositories set archived = true where id = @archived", new { archived });
+
+        var (_, user) = await t.AddMemberAsync("dev");
+        await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(9), assignee: user);   // stale group
+        await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(31) + TimeSpan.FromHours(5)); // unassigned group, oldest
+        await t.AddIssueAsync(repo, closed: true, idle: TimeSpan.FromDays(90));       // closed
+        await t.AddIssueAsync(hidden, idle: TimeSpan.FromDays(60), assignee: user);  // out of scope
+        await t.AddIssueAsync(archived, idle: TimeSpan.FromDays(70), assignee: user);
+
+        var counts = (await t.OverviewAsync()).GetProperty("counts");
+
+        Assert.Equal(2, counts.GetProperty("stale").GetInt32());
+        Assert.Equal(31, counts.GetProperty("staleOldestDays").GetInt32());
+    }
+
+    [DbFact]
+    public async Task Stale_oldest_days_is_null_when_nothing_is_stale()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(6));
+
+        var counts = (await t.OverviewAsync()).GetProperty("counts");
+
+        Assert.Equal(0, counts.GetProperty("stale").GetInt32());
+        Assert.Equal(JsonValueKind.Null, counts.GetProperty("staleOldestDays").ValueKind);
+    }
+
+    [DbFact]
     public async Task Urgent_lists_open_urgent_issues_and_flags_not_started()
     {
         await using var t = await TestTenant.CreateAsync(factory);
@@ -160,6 +196,25 @@ public class OverviewTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var unassigned = (await t.OverviewAsync()).GetProperty("attention").GetProperty("unassigned");
 
         Assert.Equal([loose.ToString()], Ids(unassigned, "id"));
+    }
+
+    [DbFact]
+    public async Task Stale_unassigned_issue_lands_in_unassigned_not_stale()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var staleLoose = await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(20));
+        var staleAssigned = await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(10), assignee: 0);
+
+        var overview = await t.OverviewAsync();
+        var attention = overview.GetProperty("attention");
+        var totals = attention.GetProperty("totals");
+
+        Assert.Equal([staleLoose.ToString()], Ids(attention.GetProperty("unassigned"), "id"));
+        Assert.Equal([staleAssigned.ToString()], Ids(attention.GetProperty("stale"), "issue", "id"));
+        Assert.Equal(1, totals.GetProperty("unassigned").GetInt32());
+        Assert.Equal(1, totals.GetProperty("stale").GetInt32());
+        Assert.Equal(2, overview.GetProperty("counts").GetProperty("stale").GetInt32());
     }
 
     [DbFact]

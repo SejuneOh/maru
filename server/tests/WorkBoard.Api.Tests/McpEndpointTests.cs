@@ -94,6 +94,82 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
     }
 
     [DbFact]
+    public async Task Archived_repositories_are_left_out_of_list_issues_and_list_repositories()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var live = await t.AddRepoAsync("live-repo");
+        var old = await t.AddRepoAsync("old-repo");
+        await t.AddIssueAsync(live, title: "live-issue");
+        await t.AddIssueAsync(old, title: "old-issue");
+        await t.ExecAsync("update repositories set archived = true where id = @old", new { old });
+        var c = Client(await SeedTokenAsync(t));
+
+        var (_, issues, _) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = new { } }));
+        var (_, repos, _) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+
+        Assert.Equal(["live-issue"], issues.EnumerateArray().Select(e => e.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["live-repo"], repos.EnumerateArray().Select(e => e.GetProperty("name").GetString()).ToArray());
+    }
+
+    [DbFact]
+    public async Task List_issues_filters_by_repository_and_project_by_name_or_id()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var a = await t.AddRepoAsync("repo-a");
+        var b = await t.AddRepoAsync("repo-b");
+        await t.AddIssueAsync(a, title: "in-a");
+        await t.AddIssueAsync(b, title: "in-b");
+        var project = await t.AddProjectAsync("Alpha", a);
+        var c = Client(await SeedTokenAsync(t));
+
+        async Task<string[]> TitlesAsync(object args)
+        {
+            var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = args }));
+            Assert.False(isError, text);
+            return data.EnumerateArray().Select(e => e.GetProperty("title").GetString()!).ToArray();
+        }
+
+        Assert.Equal(["in-a"], await TitlesAsync(new { repository = "REPO-A" }));
+        Assert.Equal(["in-b"], await TitlesAsync(new { repository = b.ToString() }));
+        Assert.Equal(["in-a"], await TitlesAsync(new { project = "alpha" }));
+        Assert.Equal(["in-a"], await TitlesAsync(new { project = project.ToString() }));
+        Assert.Empty(await TitlesAsync(new { project = "Alpha", repository = "repo-b" }));
+    }
+
+    [DbFact]
+    public async Task List_issues_person_filter_matches_a_non_member_login()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var repo = await t.AddRepoAsync("repo-a");
+        var outsiderId = TestTenant.NextId();
+        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @id, 'Outside-Mcp')", new { tid = t.Id, id = outsiderId });
+        await t.AddIssueAsync(repo, title: "theirs", assignee: outsiderId);
+        await t.AddIssueAsync(repo, title: "unassigned");
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = new { person = "outside-mcp" } }));
+
+        Assert.False(isError, text);
+        Assert.Equal(["theirs"], data.EnumerateArray().Select(e => e.GetProperty("title").GetString()).ToArray());
+    }
+
+    [DbTheory]
+    [InlineData("repository", "no-such-repo", "repository not found")]
+    [InlineData("project", "no-such-project", "project not found")]
+    public async Task List_issues_reports_an_unknown_repository_or_project(string key, string value, string message)
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        await t.AddRepoAsync("repo-a");
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, _, text) = await ToolAsync(await RpcAsync(c, "tools/call",
+            new { name = "list_issues", arguments = new Dictionary<string, string> { [key] = value } }));
+
+        Assert.True(isError);
+        Assert.Contains(message, text);
+    }
+
+    [DbFact]
     public async Task No_token_or_a_bad_token_is_unauthorized()
     {
         var t = await TestTenant.CreateAsync(_factory);

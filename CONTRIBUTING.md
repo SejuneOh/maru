@@ -62,6 +62,10 @@ CI를 필수 검사로 걸려면 먼저 릴리스 PR 생성을 바꿔야 합니�
 - 커밋 이메일은 GitHub noreply 주소를 씁니다.
 - 로컬 개발용 비밀번호는 로컬 전용입니다. 배포 설정에 재사용하지 않습니다.
 
+## 마이그레이션의 권한
+
+`alter default privileges`를 쓰지 않으므로 새 테이블은 마이그레이션 안에서 직접 `grant`합니다. `0001_baseline.sql`의 `grant ... on all tables`는 그 시점의 테이블에만 적용됩니다. `workboard_sync`에는 읽기·쓰기 전체를, `workboard_app`에는 필요한 만큼만 줍니다(예: `0021_invitations.sql`은 `invitations`에 select·insert와 `revoked_at` 열 update, `0022_org_connections.sql`은 select만). `workboard_app`에 줄 것이 없으면 grant하지 않습니다. 테넌트 데이터 테이블은 RLS 정책도 함께 만듭니다.
+
 ## 확인 명령
 
 ```bash

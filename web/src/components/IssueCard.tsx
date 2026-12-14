@@ -117,7 +117,9 @@ export function IssueCard({ issue, showAssignee = true, showStatus = false, drag
               {t.edit[phase]}…
             </span>
           ) : stale ? (
-            <Flag>{t.common.stalledFor(daysSince(issue.updatedAt))}</Flag>
+            <span className="tag" title={t.common.staleHint(STALE_DAYS)}>
+              {t.common.stalledFor(daysSince(issue.updatedAt))}
+            </span>
           ) : (
             <span title={t.common.staleHint(STALE_DAYS)}>{fmt.relativeDays(issue.updatedAt)}</span>
           )}

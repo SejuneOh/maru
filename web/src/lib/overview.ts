@@ -22,8 +22,6 @@ export function headlineClauses(o: Overview, dict: Dict): { lead: Clause[]; rest
   if (has(t.urgentNotStarted)) clauses.push(h.urgent(t.urgent, t.urgentNotStarted));
   if (has(t.reviewWaiting)) clauses.push(h.reviewWaiting(t.reviewWaiting));
   if (has(t.unassigned)) clauses.push(h.unassigned(t.unassigned));
-  // counts.stale, not attention.totals.stale: the figure tile shows the same number.
-  if (has(o.counts.stale)) clauses.push(h.stale(o.counts.stale));
 
   if (clauses.length === 0) return { lead: [h.allClear(o.counts.inProgress)], rest: [] };
   return { lead: clauses.slice(0, 2), rest: clauses.slice(2) };

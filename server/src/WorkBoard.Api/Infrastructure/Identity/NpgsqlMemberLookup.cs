@@ -13,9 +13,9 @@ public sealed class NpgsqlMemberLookup([FromKeyedServices(DataKeys.Sync)] Npgsql
         var ids = (await conn.QueryAsync<long>(new CommandDefinition(
             """
             select distinct github_user_id from (
-              select github_user_id from members where github_login = @githubLogin
+              select github_user_id from members where lower(github_login) = lower(@githubLogin)
               union all
-              select github_user_id from invitations where github_login = @githubLogin
+              select github_user_id from invitations where lower(github_login) = lower(@githubLogin)
             ) ids limit 2
             """,
             new { githubLogin }, cancellationToken: ct))).ToList();

@@ -11,7 +11,7 @@ using WorkBoard.Api.Tests.Fakes;
 
 namespace WorkBoard.Api.Tests;
 
-// A repository with sync_enabled = false is hidden from the board, but sprint bookkeeping still counts its issues.
+// A repository with sync_enabled = false is hidden everywhere on the board; only sprint daily scope and carry-over undo still count its issues.
 public class HiddenRepositoryTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
 {
     private MirrorWriter Writer() => new(factory.Services.GetRequiredKeyedService<NpgsqlDataSource>(DataKeys.Sync));
@@ -54,22 +54,111 @@ public class HiddenRepositoryTests(WebApplicationFactory<Program> factory) : ICl
     }
 
     [DbFact]
-    public async Task Meeting_note_action_items_of_a_hidden_issue_still_load()
+    public async Task Meeting_note_keeps_the_item_of_a_hidden_issue_without_its_issue()
     {
         await using var t = await TestTenant.CreateAsync(factory);
+        var shown = await t.AddRepoAsync("shown");
         var hidden = await t.AddRepoAsync("hidden");
-        var issue = await t.AddIssueAsync(hidden);
+        var visibleIssue = await t.AddIssueAsync(shown);
+        var hiddenIssue = await t.AddIssueAsync(hidden);
         var note = await t.AddNoteAsync("standup");
-        await t.AddActionItemAsync(note, issue);
+        await t.AddActionItemAsync(note, visibleIssue, "visible-item");
+        await t.AddActionItemAsync(note, hiddenIssue, "hidden-item");
         await HideAsync(t, hidden);
 
         var body = await t.GetAsync($"/api/meeting-notes/{note}");
 
-        Assert.Contains("hidden", body.GetRawText());
+        var items = body.GetProperty("actionItems").EnumerateArray().ToDictionary(i => i.GetProperty("text").GetString()!);
+        Assert.Equal(visibleIssue, items["visible-item"].GetProperty("issue").GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, items["hidden-item"].GetProperty("issue").ValueKind);
+        Assert.DoesNotContain(hiddenIssue.ToString(), body.GetRawText());
+
+        var list = await t.GetAsync("/api/meeting-notes");
+        var summary = list.EnumerateArray().Single(n => n.GetProperty("id").GetGuid() == note);
+        Assert.Equal(2, summary.GetProperty("actionItemCount").GetInt32());
+        Assert.Equal(1, summary.GetProperty("linkedActionItemCount").GetInt32());
     }
 
     [DbFact]
-    public async Task Carry_over_undo_and_daily_scope_still_count_issues_of_a_deselected_repository()
+    public async Task Overview_last_activity_ignores_comments_on_hidden_issues()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var shown = await t.AddRepoAsync("shown");
+        var hidden = await t.AddRepoAsync("hidden");
+        var visibleIssue = await t.AddIssueAsync(shown, idle: TimeSpan.FromDays(30));
+        var hiddenIssue = await t.AddIssueAsync(hidden, idle: TimeSpan.FromDays(30));
+        var author = await t.ScalarAsync<long>("select github_user_id from members where tenant_id = @tid and github_login = @login", new { tid = t.Id, login = t.ViewerLogin });
+        await t.ExecAsync("insert into comments (tenant_id, issue_id, author_github_id, github_comment_id, body, github_created_at, github_updated_at) " +
+                          "values (@tid, @issue, @author, @gid, 'old', now() - interval '10 days', now() - interval '10 days')",
+            new { tid = t.Id, issue = visibleIssue, author, gid = TestTenant.NextId() });
+        await t.ExecAsync("insert into comments (tenant_id, issue_id, author_github_id, github_comment_id, body, github_created_at, github_updated_at) " +
+                          "values (@tid, @issue, @author, @gid, 'new', now() - interval '1 hour', now() - interval '1 hour')",
+            new { tid = t.Id, issue = hiddenIssue, author, gid = TestTenant.NextId() });
+        await HideAsync(t, hidden);
+
+        var overview = await t.OverviewAsync();
+
+        var person = overview.GetProperty("people").EnumerateArray()
+            .Single(p => p.GetProperty("member").GetProperty("githubLogin").GetString() == t.ViewerLogin);
+        var last = person.GetProperty("lastActivityAt").GetDateTime();
+        Assert.True(last < DateTime.UtcNow.AddDays(-5), $"last activity {last:u} still counts the hidden comment");
+    }
+
+    [DbFact]
+    public async Task Overview_last_activity_ignores_a_more_recent_update_of_a_hidden_issue()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var shown = await t.AddRepoAsync("shown");
+        var hidden = await t.AddRepoAsync("hidden");
+        var viewer = await t.ScalarAsync<long>("select github_user_id from members where tenant_id = @tid and github_login = @login", new { tid = t.Id, login = t.ViewerLogin });
+        await t.AddIssueAsync(shown, idle: TimeSpan.FromDays(30), assignee: viewer);
+        await t.AddIssueAsync(hidden, idle: TimeSpan.FromHours(1), assignee: viewer);
+        await HideAsync(t, hidden);
+
+        var overview = await t.OverviewAsync();
+
+        var person = overview.GetProperty("people").EnumerateArray()
+            .Single(p => p.GetProperty("member").GetProperty("githubLogin").GetString() == t.ViewerLogin);
+        var last = person.GetProperty("lastActivityAt").GetDateTime();
+        Assert.True(last < DateTime.UtcNow.AddDays(-20), $"last activity {last:u} still counts the hidden issue update");
+    }
+
+    [DbFact]
+    public async Task Carry_over_leaves_hidden_issues_behind_and_reports_them_while_undo_and_daily_scope_still_count_them()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var shown = await t.AddRepoAsync("shown");
+        var hidden = await t.AddRepoAsync("hidden");
+        var visibleIssue = await t.AddIssueAsync(shown);
+        var hiddenIssue = await t.AddIssueAsync(hidden);
+        var s1 = await t.AddSprintAsync("One");
+        var s2 = await t.AddSprintAsync("Two", "planned");
+        await t.BoardAsync(visibleIssue, sprint: s1);
+        await t.BoardAsync(hiddenIssue, sprint: s1);
+        await HideAsync(t, hidden);
+
+        var day = DateOnly.FromDateTime(DateTime.UtcNow);
+        await factory.Services.GetRequiredService<SprintDailyRecorder>().RecordAsync(day, default, t.Id);
+        Assert.Equal(2, await t.ScalarAsync<int>(
+            "select scope_count from sprint_daily where tenant_id = @tid and sprint_id = @s1", new { tid = t.Id, s1 }));
+
+        using var client = factory.CreateClient().WithDevUser(t.ViewerLogin);
+        var carry = await client.PostAsJsonAsync($"/api/sprints/{s1}/carry-over", new { toSprintId = s2 });
+        Assert.Equal(HttpStatusCode.OK, carry.StatusCode);
+        var body = await carry.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, body.GetProperty("movedCount").GetInt32());
+        Assert.Equal(1, body.GetProperty("hiddenCount").GetInt32());
+        Assert.DoesNotContain(hiddenIssue.ToString(), body.GetProperty("issueIds").GetRawText());
+        Assert.Equal(s2, await t.ScalarAsync<Guid>("select sprint_id from board_fields where issue_id = @visibleIssue", new { visibleIssue }));
+        Assert.Equal(s1, await t.ScalarAsync<Guid>("select sprint_id from board_fields where issue_id = @hiddenIssue", new { hiddenIssue }));
+
+        var undo = await client.PostAsync($"/api/sprints/{s1}/carry-over/{body.GetProperty("carryOverId").GetGuid()}/undo", null);
+        Assert.Equal(HttpStatusCode.OK, undo.StatusCode);
+        Assert.Equal(s1, await t.ScalarAsync<Guid>("select sprint_id from board_fields where issue_id = @visibleIssue", new { visibleIssue }));
+    }
+
+    [DbFact]
+    public async Task Carry_over_of_a_sprint_with_only_hidden_issues_moves_nothing()
     {
         await using var t = await TestTenant.CreateAsync(factory);
         var hidden = await t.AddRepoAsync("hidden");
@@ -79,20 +168,13 @@ public class HiddenRepositoryTests(WebApplicationFactory<Program> factory) : ICl
         await t.BoardAsync(issue, sprint: s1);
         await HideAsync(t, hidden);
 
-        var day = DateOnly.FromDateTime(DateTime.UtcNow);
-        await factory.Services.GetRequiredService<SprintDailyRecorder>().RecordAsync(day, default, t.Id);
-        Assert.Equal(1, await t.ScalarAsync<int>(
-            "select scope_count from sprint_daily where tenant_id = @tid and sprint_id = @s1", new { tid = t.Id, s1 }));
-
         using var client = factory.CreateClient().WithDevUser(t.ViewerLogin);
         var carry = await client.PostAsJsonAsync($"/api/sprints/{s1}/carry-over", new { toSprintId = s2 });
-        Assert.Equal(HttpStatusCode.OK, carry.StatusCode);
-        var body = await carry.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(1, body.GetProperty("movedCount").GetInt32());
-        Assert.Equal(s2, await t.ScalarAsync<Guid>("select sprint_id from board_fields where issue_id = @issue", new { issue }));
 
-        var undo = await client.PostAsync($"/api/sprints/{s1}/carry-over/{body.GetProperty("carryOverId").GetGuid()}/undo", null);
-        Assert.Equal(HttpStatusCode.OK, undo.StatusCode);
+        var body = await carry.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, body.GetProperty("movedCount").GetInt32());
+        Assert.Equal(1, body.GetProperty("hiddenCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("carryOverId").ValueKind);
         Assert.Equal(s1, await t.ScalarAsync<Guid>("select sprint_id from board_fields where issue_id = @issue", new { issue }));
     }
 

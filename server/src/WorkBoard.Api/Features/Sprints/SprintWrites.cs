@@ -186,10 +186,17 @@ public sealed class SprintWrites(ICurrentUser user, IAuditLog audit, IIssueEvent
             select i.id
               from board_fields bf
               join issues i on i.id = bf.issue_id
-              join issue_status_all st on st.issue_id = i.id
+              join issue_status st on st.issue_id = i.id
              where bf.sprint_id = @fromId and st.status not in ('done', 'cancelled')
              order by i.id
             """, new { fromId })).ToArray();
+        var hiddenCount = await s.QuerySingleOrDefaultAsync<int>("""
+            select count(*)::int
+              from board_fields bf
+              join issue_status_all st on st.issue_id = bf.issue_id
+             where bf.sprint_id = @fromId and st.status not in ('done', 'cancelled')
+               and not exists (select 1 from issue_status v where v.issue_id = bf.issue_id)
+            """, new { fromId });
 
         Guid? carryOverId = null;
         if (issueIds.Length > 0)
@@ -217,7 +224,7 @@ public sealed class SprintWrites(ICurrentUser user, IAuditLog audit, IIssueEvent
                 new { carryOverId, toSprintId = toId, issueIds });
         }
 
-        return new WriteResult(StatusCodes.Status200OK, await ResultAsync(s, carryOverId, fromId, toId, issueIds));
+        return new WriteResult(StatusCodes.Status200OK, await ResultAsync(s, carryOverId, fromId, toId, issueIds, hiddenCount));
     }
 
     public async Task<WriteResult> UndoCarryOverAsync(TenantSession s, Guid sprintId, Guid carryOverId)
@@ -278,9 +285,9 @@ public sealed class SprintWrites(ICurrentUser user, IAuditLog audit, IIssueEvent
     }
 
     private static async Task<CarryOverResult> ResultAsync(
-        TenantSession s, Guid? carryOverId, Guid fromId, Guid toId, Guid[] issueIds) =>
+        TenantSession s, Guid? carryOverId, Guid fromId, Guid toId, Guid[] issueIds, int hiddenCount = 0) =>
         new(carryOverId, (await SprintQueries.GetAsync(s, fromId))!, (await SprintQueries.GetAsync(s, toId))!,
-            issueIds.Length, issueIds);
+            issueIds.Length, issueIds, hiddenCount);
 
     private static Task<NamedSprint?> FindSprintAsync(TenantSession s, Guid id) =>
         s.QuerySingleOrDefaultAsync<NamedSprint>($"""
