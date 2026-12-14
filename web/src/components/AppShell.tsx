@@ -284,7 +284,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const org = me.data?.tenant.name ?? "";
   const sprintsOn = me.data?.settings.sprintsEnabled ?? false;
-  const nav = NAV.filter((n) => n.href !== "/sprints" || sprintsOn);
+  const meetingsOn = me.data?.settings.meetingsEnabled ?? true;
+  const nav = NAV.filter((n) => (n.href !== "/sprints" || sprintsOn) && (n.href !== "/notes" || meetingsOn));
   const t = useT();
 
   /** On phones the field is hidden until opened, so it is shown first and focused after the next paint. */

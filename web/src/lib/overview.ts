@@ -1,6 +1,6 @@
 import type { Dict } from "./i18n/ko";
 import { daysSince } from "./labels";
-import type { Overview } from "./types";
+import type { Overview, TenantSettings } from "./types";
 
 /**
  * One clause of the headline. `nums` are the figures to emphasise; `parts` interleave text and
@@ -32,15 +32,19 @@ export function clauseText(c: Clause): string {
 }
 
 /** Good news worth saying out loud on the sub line when a group is empty. */
-export function clearNotes(o: Overview, priorityEnabled: boolean, dict: Dict): string[] {
+export function clearNotes(
+  o: Overview,
+  settings: Pick<TenantSettings, "priorityEnabled" | "meetingsEnabled">,
+  dict: Dict,
+): string[] {
   const t = o.attention.totals;
   const c = dict.overview.clear;
   const notes: string[] = [];
-  if (priorityEnabled && t.urgent === 0) notes.push(c.urgent);
+  if (settings.priorityEnabled && t.urgent === 0) notes.push(c.urgent);
   if (t.reviewWaiting === 0) notes.push(c.reviewWaiting);
   if (o.counts.stale === 0) notes.push(c.stale);
   if (t.unassigned === 0) notes.push(c.unassigned);
-  if (t.actionItemsWithoutIssue === 0) notes.push(c.actionItems);
+  if (settings.meetingsEnabled && t.actionItemsWithoutIssue === 0) notes.push(c.actionItems);
   return notes;
 }
 

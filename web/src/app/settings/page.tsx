@@ -8,10 +8,10 @@ import { AiTools } from "@/components/AiTools";
 import { TeamCard } from "@/components/TeamCard";
 import { DisconnectTokenDialog, OrganizationImport, ReplaceTokenForm, STOPPED, TokenConnectFlow } from "@/components/TokenConnection";
 import { Card, Count, PageHeader } from "@/components/ui";
-import { CONNECTION_REQUEST_PATH, type Loadable, SYNC_CHANGED_EVENT, useApi } from "@/lib/api";
+import { CONNECTION_REQUEST_PATH, type Loadable, SYNC_CHANGED_EVENT, updateSettings, useApi } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useMe } from "@/lib/me";
-import type { ConnectionRequestState, GithubConnection, Project } from "@/lib/types";
+import type { ConnectionRequestState, GithubConnection, Project, SettingsChange } from "@/lib/types";
 
 export default function SettingsPage() {
   const me = useMe();
@@ -59,6 +59,8 @@ export default function SettingsPage() {
         </ul>
       </Card>
 
+      <SectionsCard />
+
       <Card title={st.projects} count={projects.data.length} hint={st.projectsHint} className="reveal [animation-delay:90ms]">
         {projects.data.length === 0 ? (
           <div className="px-5 pb-5">
@@ -77,6 +79,76 @@ export default function SettingsPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+type SectionKey = keyof SettingsChange;
+
+/** Screen sections: admins switch them with a two-way `.seg`, everyone else sees the same on/off mark as above. */
+function SectionsCard() {
+  const me = useMe();
+  const t = useT();
+  const st = t.settings;
+  const [busy, setBusy] = useState<SectionKey | null>(null);
+  const [failed, setFailed] = useState(false);
+  if (!me.data) return null;
+  const s = me.data.settings;
+  const isAdmin = me.data.member.role === "admin";
+  const sections: { key: SectionKey; name: string; hint: string }[] = [
+    { key: "meetingsEnabled", name: st.meetings, hint: st.meetingsHint },
+    { key: "milestonesEnabled", name: st.milestones, hint: st.milestonesHint },
+    { key: "peopleEnabled", name: st.people, hint: st.peopleHint },
+  ];
+  const change = async (key: SectionKey, on: boolean) => {
+    if (busy || s[key] === on) return;
+    setBusy(key);
+    setFailed(false);
+    try {
+      await updateSettings({ [key]: on });
+      me.reload();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card title={st.sections} hint={st.sectionsHint} className="reveal [animation-delay:75ms]">
+      <ul>
+        {sections.map((f) => {
+          const on = s[f.key];
+          return (
+            <li key={f.key} className="flex items-start justify-between gap-4 relative px-5 py-4 after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden">
+              <div className="min-w-0">
+                <p className="text-ui font-medium">{f.name}</p>
+                <p className="text-small text-muted">{f.hint}</p>
+              </div>
+              {isAdmin ? (
+                <div role="group" aria-label={st.sectionsAria(f.name)} aria-busy={busy === f.key || undefined} className="seg shrink-0">
+                  <button type="button" aria-pressed={on} disabled={busy !== null} onClick={() => change(f.key, true)}>
+                    {st.on}
+                  </button>
+                  <button type="button" aria-pressed={!on} disabled={busy !== null} onClick={() => change(f.key, false)}>
+                    {st.off}
+                  </button>
+                </div>
+              ) : (
+                <span className={`inline-flex shrink-0 items-center gap-1.5 text-small font-semibold ${on ? "text-ink" : "text-muted"}`}>
+                  <span aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? "bg-status-done" : "border border-muted"}`} />
+                  {on ? st.on : st.off}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {(failed || !isAdmin) && (
+        <p role={failed ? "alert" : undefined} className="border-t border-rule px-5 pb-5 pt-4 text-small text-muted">
+          {failed ? st.sectionsError : st.sectionsAdminOnly}
+        </p>
+      )}
+    </Card>
   );
 }
 

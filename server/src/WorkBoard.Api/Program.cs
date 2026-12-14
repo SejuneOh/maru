@@ -92,6 +92,7 @@ open.MapWebhooks();
 
 var authed = app.MapGroup("/api").AddEndpointFilter<CurrentMemberFilter>();
 authed.MapMe();
+authed.MapSettings();
 authed.MapMembers();
 authed.MapInvitations();
 authed.MapMcpClients();
