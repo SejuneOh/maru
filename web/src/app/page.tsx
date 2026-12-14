@@ -55,9 +55,11 @@ export default function OverviewPage() {
           <section className="reveal order-1 col-span-full min-w-0 [animation-delay:30ms]" aria-labelledby="att">
             <Attention o={o} myLogin={me.data?.member.githubLogin ?? null} />
           </section>
-          <section className="reveal order-2 col-span-full min-w-0 [animation-delay:60ms]" aria-labelledby="people">
-            <People o={o} myId={me.data?.member.githubUserId ?? null} />
-          </section>
+          {settings.peopleEnabled && (
+            <section className="reveal order-2 col-span-full min-w-0 [animation-delay:60ms]" aria-labelledby="people">
+              <People o={o} myId={me.data?.member.githubUserId ?? null} />
+            </section>
+          )}
           <section className="reveal order-5 col-span-full min-w-0 [animation-delay:90ms]" aria-labelledby="feed">
             <Activity o={o} />
           </section>
@@ -68,12 +70,18 @@ export default function OverviewPage() {
               <Sprint sprint={o.sprint} />
             </section>
           )}
-          <section className="reveal order-3 min-w-0 [animation-delay:60ms]" aria-labelledby="proj">
+          {/* Without the meetings card the projects card takes the whole row up to 1439px. */}
+          <section
+            className={`reveal order-3 min-w-0 [animation-delay:60ms] ${settings.meetingsEnabled ? "" : "min-[768px]:col-span-full min-[1440px]:col-span-1"}`}
+            aria-labelledby="proj"
+          >
             <Projects o={o} />
           </section>
-          <section className="reveal order-4 min-w-0 [animation-delay:90ms]" aria-labelledby="actions">
-            <ActionItems o={o} myLogin={me.data?.member.githubLogin ?? null} />
-          </section>
+          {settings.meetingsEnabled && (
+            <section className="reveal order-4 min-w-0 [animation-delay:90ms]" aria-labelledby="actions">
+              <ActionItems o={o} myLogin={me.data?.member.githubLogin ?? null} />
+            </section>
+          )}
         </div>
       </div>
     </div>
@@ -136,7 +144,7 @@ function Headline({ o }: { o: Overview }) {
 
   const { lead, rest } = headlineClauses(o, t);
   const allClear = lead.length === 1 && rest.length === 0 && o.attention.totals.reviewWaiting === 0;
-  const good = clearNotes(o, settings.priorityEnabled, t);
+  const good = clearNotes(o, settings, t);
   const sub = rest.length ? t.overview.headline.rest(rest.map(clauseText).join(" ")) : allClear ? "" : good.slice(0, 2).map((g) => `${g}.`).join(" ");
 
   return (
@@ -344,8 +352,9 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
   const a = o.attention;
   const tt = a.totals;
   // Stale work is not counted here; StaleSummary shows it as one line below the groups.
-  const sum = tt.urgent + tt.reviewWaiting + tt.unassigned + tt.actionItemsWithoutIssue;
-  const clear = clearNotes(o, settings.priorityEnabled, t);
+  const noIssue = settings.meetingsEnabled ? tt.actionItemsWithoutIssue : 0;
+  const sum = tt.urgent + tt.reviewWaiting + tt.unassigned + noIssue;
+  const clear = clearNotes(o, settings, t);
 
   if (sum === 0)
     return card(
@@ -404,7 +413,7 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
           ))}
         </Group>
       )}
-      {a.actionItemsWithoutIssue.length > 0 && (
+      {settings.meetingsEnabled && a.actionItemsWithoutIssue.length > 0 && (
         <Group flag={<Flag>{t.common.noIssue}</Flag>} total={tt.actionItemsWithoutIssue} why={at.noIssueWhy} more={{ href: "/notes", shown: a.actionItemsWithoutIssue.length }}>
           {a.actionItemsWithoutIssue.map((item) => (
             <li key={item.id}>
@@ -570,6 +579,7 @@ function People({ o, myId }: { o: O; myId: number | null }) {
 /* 4. Projects, sprint, milestones ------------------------------------------------------------- */
 
 function Projects({ o }: { o: O }) {
+  const settings = useSettings();
   const t = useT();
   const fmt = useFormat();
   const pj = t.overview.projects;
@@ -637,7 +647,7 @@ function Projects({ o }: { o: O }) {
                       {/* The link's ::after covers the whole row, so every cell opens the project. */}
                       <Link
                         href={`/projects?project=${p.id}`}
-                        title={latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}
+                        title={!settings.meetingsEnabled ? undefined : latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}
                         className="flex min-w-0 items-center gap-2 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
                       >
                         <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-mark" style={{ background: p.color ?? "var(--wb-muted)" }} />
@@ -672,7 +682,7 @@ function Projects({ o }: { o: O }) {
         </div>
       )}
 
-      <Milestones />
+      {settings.milestonesEnabled && <Milestones />}
     </>,
   );
 }
@@ -936,6 +946,7 @@ const ACTIVITY_LIMIT = 6;
 
 function Activity({ o }: { o: O }) {
   const { open } = useIssuePanel();
+  const settings = useSettings();
   const t = useT();
   const fmt = useFormat();
   const [expanded, setExpanded] = useState(false);
@@ -946,15 +957,16 @@ function Activity({ o }: { o: O }) {
     </Card>
   );
   if (!o) return card(<Loading />);
-  if (o.activity.length === 0)
+  const events = settings.meetingsEnabled ? o.activity : o.activity.filter((e) => e.kind !== "meeting_note");
+  if (events.length === 0)
     return card(
       <div className="px-5 pb-5">
         <Empty>{av.empty}</Empty>
       </div>,
     );
 
-  const shown = expanded ? o.activity : o.activity.slice(0, ACTIVITY_LIMIT);
-  const hidden = o.activity.length - shown.length;
+  const shown = expanded ? events : events.slice(0, ACTIVITY_LIMIT);
+  const hidden = events.length - shown.length;
   const days: { label: string; events: Overview["activity"] }[] = [];
   for (const e of shown) {
     const label = fmt.dayLabel(e.at);

@@ -87,6 +87,7 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | GET | `/api/dev/users` | none (Development only) | `DevUser[]`, one entry per membership |
 | POST | `/api/tenants` | sign-in only, no membership needed | `201 CreateTenantResult`, see below |
 | GET | `/api/me` | dev user | `Me` |
+| PATCH | `/api/settings` | dev user, admin | `TenantSettings`, screen sections, see below |
 | GET | `/api/members` | dev user | `Member[]`, current members only (`removedAt` is set for people who left the connected organization) |
 | DELETE | `/api/members/{id}` | dev user, admin | `204`, see "Invitations and removal" |
 | PATCH | `/api/members/{id}` | dev user, admin | `Member`, role change, see "Invitations and removal" |
@@ -142,10 +143,18 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | POST | `/api/meeting-action-items/{id}/issue` | dev user | `201`/`200 ActionItemIssueResult` or `202 PendingActionItemIssue`, see below |
 | GET | `/api/search?q=` | dev user | `SearchResult` |
 
+`PATCH /api/settings` turns screen sections on or off for the company. Body (`application/json`) has any of
+`meetingsEnabled`, `milestonesEnabled`, `peopleEnabled` as booleans; fields left out keep their value. Response `200` is
+the whole `TenantSettings` after the change. Errors: `403 admin_only`, `400 invalid_request` (not JSON, no known field,
+or a value that is not a boolean). The change and an audit row (`tenant_settings.update`, before and after) commit
+together; `Idempotency-Key` is honoured like other writes. The sections are only hidden in the web app: meeting
+notes, milestones and people data stay, and every API (`/api/meeting-notes`, `/api/milestones`, `/api/overview`)
+keeps answering as before. The advanced flags (`sprintsEnabled`, `sizeEnabled`, `priorityEnabled`) are not changed here.
+
 `POST /api/tenants` creates a company for a signed-in person (bearer token, or `X-Dev-User` with a known
 login in Development) and makes them its `admin`. Body `{"name": "<string>"}`; the name is trimmed and must be
 1..80 characters without control or invisible format characters (zero-width, bidi overrides); the request must be `application/json`. One transaction on the `workboard_sync` role inserts the tenant,
-its `tenant_settings` row (all flags off) and the member (GitHub id, login, display name and avatar from the
+its `tenant_settings` row (advanced flags off, screen sections on) and the member (GitHub id, login, display name and avatar from the
 GitHub identity). Response `201 {"tenant": {"id", "name"}, "member": Member}`; send `X-Tenant: <tenant.id>`
 afterwards. Errors: `401 unauthenticated` (no valid sign-in), `403 github_login_missing` (the GitHub identity has no login; the session stays valid),
 `503 identity_unavailable`,
@@ -946,10 +955,15 @@ type Member = {
   displayName: string | null; avatarUrl: string | null; role: "admin" | "member";
 };
 
+type TenantSettings = {
+  sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean;   // advanced fields, off by default
+  meetingsEnabled: boolean; milestonesEnabled: boolean; peopleEnabled: boolean;   // screen sections, on by default
+};
+
 type Me = {
   member: Member;
   tenant: { id: string; name: string };
-  settings: { sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean };
+  settings: TenantSettings;
 };
 
 type GithubConnection = {

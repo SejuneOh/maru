@@ -58,9 +58,16 @@ export function useMe(): Loadable<Me> {
   return me;
 }
 
-const ALL_OFF: Me["settings"] = { sprintsEnabled: false, sizeEnabled: false, priorityEnabled: false };
+const DEFAULTS: Me["settings"] = {
+  sprintsEnabled: false,
+  sizeEnabled: false,
+  priorityEnabled: false,
+  meetingsEnabled: true,
+  milestonesEnabled: true,
+  peopleEnabled: true,
+};
 
-/** Advanced fields stay hidden until the settings say they are on. */
+/** Advanced fields stay hidden until the settings say they are on; screen sections show until they say off. */
 export function useSettings(): Me["settings"] {
-  return useMe().data?.settings ?? ALL_OFF;
+  return useMe().data?.settings ?? DEFAULTS;
 }

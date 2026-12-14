@@ -23,10 +23,23 @@ export type Member = {
   removedAt?: string | null;
 };
 
+export type TenantSettings = {
+  sprintsEnabled: boolean;
+  sizeEnabled: boolean;
+  priorityEnabled: boolean;
+  meetingsEnabled: boolean;
+  milestonesEnabled: boolean;
+  peopleEnabled: boolean;
+};
+
+/** `PATCH /api/settings` (admin). Only the screen sections can be changed; leave a field out to keep it. */
+export type SettingsChange = Partial<Pick<TenantSettings, "meetingsEnabled" | "milestonesEnabled" | "peopleEnabled">>;
+
 export type Me = {
   member: Member;
   tenant: { id: string; name: string };
-  settings: { sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean };
+  /** Advanced fields (off by default) and screen sections (on by default). Off sections are only hidden. */
+  settings: TenantSettings;
 };
 
 /** Who sent an invitation; null once that member row is gone. */
