@@ -157,7 +157,7 @@ function Stats({ o }: { o: Overview }) {
   const st = t.overview.stats;
   const moving = o.people.filter((p) => p.inProgress > 0).length;
   const wait = oldestWaitDays(o);
-  const idle = o.counts.staleOldestDays;
+  const idle = o.counts.staleOldestDays ?? null;
   const finishers = o.people
     .filter((p) => p.doneThisWeek > 0)
     .sort((a, b) => b.doneThisWeek - a.doneThisWeek)
@@ -447,7 +447,7 @@ function StaleSummary({ o }: { o: Overview }) {
   const at = t.overview.attention;
   const n = o.counts.stale;
   if (n === 0) return null;
-  const idle = o.counts.staleOldestDays;
+  const idle = o.counts.staleOldestDays ?? null;
   return (
     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule px-5 py-4 text-small text-ink-soft">
       <span className="inline-flex items-center gap-1.5">
