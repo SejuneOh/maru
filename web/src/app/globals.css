@@ -309,6 +309,14 @@ html[data-lang-pending] body {
     border-radius: var(--radius-flag);
   }
 
+  /* What an AI tool wrote or did. Dashed so it reads apart from people's tags without a new colour. */
+  .tag-ai {
+    box-shadow: none;
+    outline: 1px dashed var(--wb-rule-strong);
+    outline-offset: -1px;
+    background: var(--wb-sunken);
+  }
+
   /* A secret entered or shown once: sunken box, Mono value, and a line saying it will not be shown again. */
   .secret {
     padding: 16px;

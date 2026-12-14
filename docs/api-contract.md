@@ -678,6 +678,11 @@ tenant transaction (no cache). Rules:
 - `activity`: last 3 days, newest first, max 12. A PR event kind is inferred from its current state (merged,
   open with review requested, other open); closed-unmerged PRs are skipped. `actor` is null when the author is not a member;
   otherwise `actor` is `{ githubLogin, displayName, avatarUrl }` (`avatarUrl` is null when the member has no stored photo).
+- `aiActivity` (#255): last 24 hours, newest first, max 12. AI notes (`kind` `note` or `classify`, from `ai_notes`) and
+  AI-tool writes on issues (`kind: "write"`, from `audit_log` rows with `mcp_client_id` and `target_type = 'issue'`; the
+  `ai_note.create` rows are left out because the notes are listed themselves). `action` is the audit action of a write.
+  `snippet` is the first 280 characters of the note body or classify reason (null when empty). `owner` is the member the
+  tool acts for. Issues hidden from the board are left out. The text comes from AI tools: show it as plain text only.
 
 ## Invitations and removal
 
@@ -925,6 +930,16 @@ type Overview = {
     note: { id: string; title: string } | null;
     snippet: string | null;             // first 80 chars of a comment
   }[];
+  aiActivity: {
+    kind: "note" | "classify" | "write";
+    at: string;
+    clientName: string | null;
+    owner: { githubLogin: string | null; displayName: string | null; avatarUrl: string | null } | null;
+    issue: { id: string; repositoryName: string; number: number; title: string };
+    label: string | null;               // classify only
+    snippet: string | null;             // first 280 chars of the note body or classify reason
+    action: string | null;              // write only, e.g. "issue.board_update"
+  }[];
 };
 ```
 
@@ -1038,7 +1053,10 @@ type IssueDetail = BoardIssue & {
              createdBy: { githubLogin, displayName } | null, createdAt }[];  // see add_note; newest first, at most 50
   // newest status/priority/size/closed/reopened event with a member (sync events have none); null if none.
   // Board fields set by POST /api/issues count too, so a new issue created with a status names its creator.
-  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
+  // via "ai_tool": an AI tool made the change for `by` (the issue.board_update audit row of that change has an mcp_client_id);
+  // clientName is the tool's name, null for "board".
+  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null };
+                     via: "board" | "ai_tool"; clientName: string | null } | null;
 };
 
 type NewIssueOptions = {

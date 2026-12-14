@@ -79,10 +79,21 @@ public static class IssueDetailQueries
             """, new { id });
 
         // Sync records closed/reopened without a member, so a member marks a change made on the board.
+        // Every board change writes one issue.board_update audit row at or after its event (closed/reopened are
+        // mirrored before the audit row is written); its mcp_client_id says whether an AI tool made the change.
         var boardChange = await s.QuerySingleOrDefaultAsync<BoardChangeRow>("""
-            select e.at, m.github_login, m.display_name
+            select e.at, m.github_login, m.display_name, a.mcp_client_id is not null as via_ai_tool, c.name as client_name
               from issue_events e
               join members m on m.id = e.member_id
+              left join lateral (
+                select a.mcp_client_id
+                  from audit_log a
+                 where a.target_type = 'issue' and a.target_id = e.issue_id and a.action = 'issue.board_update'
+                   and a.member_id = e.member_id and a.created_at >= e.at
+                 order by a.created_at, a.id
+                 limit 1
+              ) a on true
+              left join mcp_clients c on c.id = a.mcp_client_id
              where e.issue_id = @id
                and e.kind in ('status_set', 'status_cleared', 'priority_set', 'size_set', 'closed', 'reopened')
              order by e.at desc, e.id
@@ -106,7 +117,8 @@ public static class IssueDetailQueries
             MeetingNotes = meetingNotes.Select(n => new LinkedMeetingNote(n.Id, n.Title, n.HeldAt)).ToList(),
             LastBoardChange = boardChange is null
                 ? null
-                : new BoardChange(boardChange.At, new BoardChangeBy(boardChange.GithubLogin, boardChange.DisplayName)),
+                : new BoardChange(boardChange.At, new BoardChangeBy(boardChange.GithubLogin, boardChange.DisplayName),
+                    boardChange.ViaAiTool ? "ai_tool" : "board", boardChange.ClientName),
         };
     }
 
@@ -212,6 +224,8 @@ public static class IssueDetailQueries
         public DateTime At { get; set; }
         public string? GithubLogin { get; set; }
         public string? DisplayName { get; set; }
+        public bool ViaAiTool { get; set; }
+        public string? ClientName { get; set; }
     }
 
     private sealed class NoteRow

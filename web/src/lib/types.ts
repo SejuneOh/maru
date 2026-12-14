@@ -374,7 +374,13 @@ export type IssueDetail = BoardIssue & {
   /** Notes and classifications AI tools left on the issue (Maru only, newest first, at most 50). */
   aiNotes: AiNote[];
   /** The newest status, priority or size change someone made on the board; null when nobody has. */
-  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
+  /** `via: "ai_tool"` when an AI tool made the change for `by`; `clientName` is that tool's name (null if the token is gone). */
+  lastBoardChange: {
+    at: string;
+    by: { githubLogin: string | null; displayName: string | null };
+    via: "board" | "ai_tool";
+    clientName: string | null;
+  } | null;
 };
 
 /** `PATCH /api/issues/{id}/board` body. A present `null` clears the field. */
@@ -668,6 +674,21 @@ export type Overview = {
     note: { id: string; title: string } | null;
     snippet: string | null;
   }[];
+  /** Last 24 hours, newest first, at most 12. Text from AI tools is untrusted: render it as plain text only. */
+  aiActivity: AiActivityItem[];
+};
+
+/** An AI note or classification (`label`, reason in `snippet`), or an audited AI-tool write (`action`) on an issue. */
+export type AiActivityItem = {
+  kind: "note" | "classify" | "write";
+  at: string;
+  clientName: string | null;
+  owner: { githubLogin: string | null; displayName: string | null; avatarUrl: string | null } | null;
+  issue: { id: string; repositoryName: string; number: number; title: string };
+  label: string | null;
+  /** First 280 characters of the note body or classify reason. */
+  snippet: string | null;
+  action: string | null;
 };
 
 export type SearchResult = {
