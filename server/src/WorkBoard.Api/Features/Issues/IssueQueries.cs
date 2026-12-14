@@ -28,8 +28,11 @@ public static class IssueQueries
                 where pr.repository_id = i.repository_id and pr.project_id = @projectId::uuid))
         and (@assignee::text is null or exists (
                select 1 from issue_assignees ia
-                 join members am on am.github_user_id = ia.github_user_id
-                where ia.issue_id = i.id and am.github_login = @assignee::text and am.left_at is null))
+                where ia.issue_id = i.id and (
+                      exists (select 1 from members am
+                               where am.github_user_id = ia.github_user_id and lower(am.github_login) = lower(@assignee::text) and am.left_at is null)
+                   or exists (select 1 from github_users gu
+                               where gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id and lower(gu.login) = lower(@assignee::text)))))
         """;
 
     public static async Task<Sprints.BacklogPage> BacklogAsync(TenantSession s, BacklogFilter filter)
@@ -67,8 +70,11 @@ public static class IssueQueries
                     where pr.repository_id = i.repository_id and pr.project_id = @projectId::uuid))
             and (@assignees::text[] is null or exists (
                    select 1 from issue_assignees ia
-                     join members am on am.github_user_id = ia.github_user_id
-                    where ia.issue_id = i.id and am.github_login = any(@assignees::text[]) and am.left_at is null))
+                    where ia.issue_id = i.id and (
+                          exists (select 1 from members am
+                                   where am.github_user_id = ia.github_user_id and lower(am.github_login) = any(@assignees::text[]) and am.left_at is null)
+                       or exists (select 1 from github_users gu
+                                   where gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id and lower(gu.login) = any(@assignees::text[])))))
             and (@labels::text[] is null or exists (
                    select 1 from issue_labels il
                      join labels l on l.id = il.label_id
@@ -77,7 +83,7 @@ public static class IssueQueries
             """, new
         {
             filter.ProjectId,
-            assignees = filter.People?.ToArray(),
+            assignees = filter.People?.Select(p => p.ToLowerInvariant()).ToArray(),
             filter.DoneWithinDays,
             allClosed = filter.AllClosed,
             doneThisWeek = filter.DoneThisWeek,

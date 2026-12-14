@@ -90,4 +90,21 @@ public class NonMemberNamesTests(WebApplicationFactory<Program> factory) : IClas
 
         Assert.Equal("outside-assignee", list[0].GetProperty("assignees")[0].GetProperty("githubLogin").GetString());
     }
+
+    [DbFact]
+    public async Task Person_filter_matches_a_non_member_login_ignoring_case()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var outsider = await AddGithubUserAsync(t, "Outside-Filter");
+        var (_, memberId) = await t.AddMemberAsync("mia");
+        await t.AddIssueAsync(repo, title: "theirs", assignee: outsider);
+        await t.AddIssueAsync(repo, title: "other", assignee: memberId);
+
+        var board = await t.GetAsync("/api/issues?person=outside-filter");
+        var backlog = await t.GetAsync("/api/issues?person=OUTSIDE-FILTER,nobody");
+
+        Assert.Equal(["theirs"], board.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], backlog.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+    }
 }
