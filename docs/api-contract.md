@@ -654,6 +654,8 @@ tenant transaction (no cache). Rules:
   `totals.urgentNotStarted` is the number of listed-urgent issues whose status is `todo`.
   `counts.stale` is every stale open issue; `attention.totals.stale` only counts stale issues not already shown
   in an earlier group (urgent, reviewWaiting, unassigned), so it can be smaller.
+  `counts.staleOldestDays` is the whole days since the oldest stale open issue's `updatedAt`, over the same issues as
+  `counts.stale`; `null` when `counts.stale` is 0.
   Epics are excluded from `unassigned`.
 - `reviewWaiting` lists open PRs with review requested that are linked to an open issue (one entry per issue, the
   longest waiting PR). `waitingSince` is the PR's `github_updated_at`, so it is **approximate**: it moves whenever the PR
@@ -873,7 +875,7 @@ type StatusCounts = { todo: number; inProgress: number; inReview: number; done: 
 
 type Overview = {
   generatedAt: string;
-  counts: { open: number; inProgress: number; inReview: number; stale: number; doneThisWeek: number };
+  counts: { open: number; inProgress: number; inReview: number; stale: number; staleOldestDays: number | null; doneThisWeek: number };
   attention: {
     urgent: { issue: OverviewIssueRef; notStarted: boolean }[];
     reviewWaiting: { issue: OverviewIssueRef; pullRequest: { number: number; title: string;

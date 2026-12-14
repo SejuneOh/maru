@@ -537,7 +537,7 @@ export const en: Dict = {
       myPr: " · my PR",
       waitTitle: "Counted from the PR's last change",
       days: (n) => `${n}d`,
-      staleCount: (n) => `${n} ${n === 1 ? "issue" : "issues"} stalled 7+ days`,
+      staleCount: (n, num) => `${num} ${n === 1 ? "issue" : "issues"} stalled 7+ days`,
       staleLongest: (days) => `longest ${days}d`,
       staleOpen: "View on board →",
       unassignedWhy: "Open, but nobody owns it",
