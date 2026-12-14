@@ -163,6 +163,25 @@ public class OverviewTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [DbFact]
+    public async Task Stale_unassigned_issue_lands_in_unassigned_not_stale()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var staleLoose = await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(20));
+        var staleAssigned = await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(10), assignee: 0);
+
+        var overview = await t.OverviewAsync();
+        var attention = overview.GetProperty("attention");
+        var totals = attention.GetProperty("totals");
+
+        Assert.Equal([staleLoose.ToString()], Ids(attention.GetProperty("unassigned"), "id"));
+        Assert.Equal([staleAssigned.ToString()], Ids(attention.GetProperty("stale"), "issue", "id"));
+        Assert.Equal(1, totals.GetProperty("unassigned").GetInt32());
+        Assert.Equal(1, totals.GetProperty("stale").GetInt32());
+        Assert.Equal(2, overview.GetProperty("counts").GetProperty("stale").GetInt32());
+    }
+
+    [DbFact]
     public async Task Action_items_without_issue_reach_the_attention_list()
     {
         await using var t = await TestTenant.CreateAsync(factory);

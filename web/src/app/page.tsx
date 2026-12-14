@@ -17,6 +17,7 @@ import {
   clearNotes,
   headlineClauses,
   isEmptyTeam,
+  longestIdleDays,
   oldestWaitDays,
   sprintCalendar,
 } from "@/lib/overview";
@@ -135,7 +136,7 @@ function Headline({ o }: { o: Overview }) {
     );
 
   const { lead, rest } = headlineClauses(o, t);
-  const allClear = lead.length === 1 && rest.length === 0 && o.counts.stale === 0 && o.attention.totals.reviewWaiting === 0;
+  const allClear = lead.length === 1 && rest.length === 0 && o.attention.totals.reviewWaiting === 0;
   const good = clearNotes(o, settings.priorityEnabled, t);
   const sub = rest.length ? t.overview.headline.rest(rest.map(clauseText).join(" ")) : allClear ? "" : good.slice(0, 2).map((g) => `${g}.`).join(" ");
 
@@ -157,7 +158,7 @@ function Stats({ o }: { o: Overview }) {
   const st = t.overview.stats;
   const moving = o.people.filter((p) => p.inProgress > 0).length;
   const wait = oldestWaitDays(o);
-  const maxIdle = o.attention.stale.reduce((m, s) => Math.max(m, s.idleDays), 0);
+  const idle = longestIdleDays(o);
   const finishers = o.people
     .filter((p) => p.doneThisWeek > 0)
     .sort((a, b) => b.doneThisWeek - a.doneThisWeek)
@@ -169,7 +170,7 @@ function Stats({ o }: { o: Overview }) {
   const stats = [
     { href: "/board?status=in_progress", dot: STATUS_DOT.in_progress, label: st.inProgress, n: o.counts.inProgress, note: moving ? st.movingPeople(moving) : st.nobodyMoving, title: st.inProgressTitle },
     { href: "/board?status=in_review", dot: STATUS_DOT.in_review, label: st.review, n: o.counts.inReview, note: wait === null ? st.noReviewRequested : st.oldestWait(wait), title: st.reviewTitle },
-    { href: "/board?stale=1", dot: STATUS_DOT.todo, label: st.stale, n: o.counts.stale, note: o.counts.stale ? st.longestIdle(maxIdle) : st.nothingStale, title: st.staleTitle, warn: o.counts.stale > 0 },
+    { href: "/board?stale=1", dot: STATUS_DOT.todo, label: st.stale, n: o.counts.stale, note: o.counts.stale === 0 ? st.nothingStale : idle === null ? st.staleOnBoard : st.longestIdle(idle), title: st.staleTitle },
     { href: "/board?status=done&doneSince=week", dot: STATUS_DOT.done, label: st.doneThisWeek, n: o.counts.doneThisWeek, note: finishers || st.sinceMonday, title: st.doneTitle },
   ];
 
@@ -181,15 +182,13 @@ function Stats({ o }: { o: Overview }) {
             key={s.href}
             href={s.href}
             title={s.title}
-            className={`relative flex min-w-0 flex-col gap-2 bg-surface p-5 transition-colors duration-[120ms] ease-tool hover:bg-[linear-gradient(var(--wb-hover),var(--wb-hover))] focus-visible:-outline-offset-2 max-[639px]:p-4 ${
-              s.warn ? "before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:rounded-b-sm before:bg-accent" : ""
-            }`}
+            className="relative flex min-w-0 flex-col gap-2 bg-surface p-5 transition-colors duration-[120ms] ease-tool hover:bg-[linear-gradient(var(--wb-hover),var(--wb-hover))] focus-visible:-outline-offset-2 max-[639px]:p-4"
           >
             <span className="inline-flex items-center gap-2 text-small font-medium text-ink-soft">
               <Dot className={s.dot} />
               {s.label}
             </span>
-            <span className={`font-mono text-figure font-medium ${s.warn ? "text-accent" : ""}`}>
+            <span className="font-mono text-figure font-medium">
               {fmt.num(s.n)}
               {t.common.countUnit && <small className="ml-1.5 font-sans text-small font-normal tracking-normal text-muted">{t.common.countUnit}</small>}
             </span>
@@ -271,30 +270,27 @@ function IssueRow({
   sub,
   status,
   age,
-  faded = false,
   gutter = false,
 }: {
   issue: OverviewIssueRef;
   sub?: React.ReactNode;
   status: React.ReactNode;
   age: React.ReactNode;
-  faded?: boolean;
   gutter?: boolean;
 }) {
   const { open } = useIssuePanel();
-  const fade = faded ? "opacity-55" : "";
   return (
     <li>
       <button type="button" {...row} onClick={() => open(issue.id)} className={`${rowClass} ${gutter ? "gutter" : ""}`}>
-        <span className={`${cell.ref} ${fade}`}>
+        <span className={cell.ref}>
           {issue.repositoryName} #{issue.number}
         </span>
-        <span className={`${cell.title} ${fade}`}>
+        <span className={cell.title}>
           <span className="block truncate">{issue.title}</span>
           {sub && <span className="block truncate text-small font-normal text-muted">{sub}</span>}
         </span>
-        <span className={`${cell.status} ${fade}`}>{status}</span>
-        <span className={`${cell.who} ${fade}`}>
+        <span className={cell.status}>{status}</span>
+        <span className={cell.who}>
           <Who people={issue.assignees} />
         </span>
         <span className={cell.age}>{age}</span>
@@ -348,15 +344,19 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
 
   const a = o.attention;
   const tt = a.totals;
-  const sum = tt.urgent + tt.reviewWaiting + tt.stale + tt.unassigned + tt.actionItemsWithoutIssue;
+  // Stale work is not counted here; StaleSummary shows it as one line below the groups.
+  const sum = tt.urgent + tt.reviewWaiting + tt.unassigned + tt.actionItemsWithoutIssue;
   const clear = clearNotes(o, settings.priorityEnabled, t);
 
   if (sum === 0)
     return card(
       0,
-      <div className="px-5 pb-5">
-        <Empty>{at.empty}</Empty>
-      </div>,
+      <>
+        <div className="px-5 pb-5">
+          <Empty>{at.empty}</Empty>
+        </div>
+        <StaleSummary o={o} />
+      </>,
     );
 
   return card(
@@ -398,13 +398,6 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
           })}
         </Group>
       )}
-      {a.stale.length > 0 && (
-        <Group flag={<Flag>{at.stalled}</Flag>} total={tt.stale} why={o.counts.stale > tt.stale ? at.staleWhyExcluded(o.counts.stale - tt.stale) : at.staleWhy} more={{ href: "/board?stale=1", shown: a.stale.length }}>
-          {a.stale.map(({ issue, idleDays }) => (
-            <IssueRow key={issue.id} issue={issue} faded status={<StatusBadge status={issue.status} />} age={<Flag>{at.idleDays(idleDays)}</Flag>} />
-          ))}
-        </Group>
-      )}
       {a.unassigned.length > 0 && (
         <Group flag={<Flag>{t.common.unassigned}</Flag>} total={tt.unassigned} why={at.unassignedWhy} more={{ href: "/board?view=all", shown: a.unassigned.length }}>
           {a.unassigned.map((issue) => (
@@ -433,6 +426,7 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
           ))}
         </Group>
       )}
+      <StaleSummary o={o} />
       {clear.length > 0 && (
         <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 border-t border-rule px-5 pb-5 pt-4 text-small text-muted">
           {clear.map((c) => (
@@ -444,6 +438,29 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
         </p>
       )}
     </>,
+  );
+}
+
+/** One quiet line for stale work: how many, the longest idle time when it is exact, and the board's stale filter. */
+function StaleSummary({ o }: { o: Overview }) {
+  const t = useT();
+  const at = t.overview.attention;
+  const n = o.counts.stale;
+  if (n === 0) return null;
+  const idle = longestIdleDays(o);
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule px-5 py-4 text-small text-ink-soft">
+      <span className="inline-flex items-center gap-1.5">
+        <Dot className={STATUS_DOT.todo} />
+        {at.staleCount(n)}
+      </span>
+      {idle !== null && (
+        <span className="tabular-nums text-muted before:mr-3 before:text-faint before:content-['·']">{at.staleLongest(idle)}</span>
+      )}
+      <Link href="/board?stale=1" title={t.overview.stats.staleTitle} className="link ml-auto">
+        {at.staleOpen}
+      </Link>
+    </p>
   );
 }
 

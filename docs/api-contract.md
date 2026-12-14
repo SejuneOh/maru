@@ -649,11 +649,11 @@ tenant transaction (no cache). Rules:
   and status not `done`; always empty when the tenant has priorities disabled.
 - `counts.doneThisWeek` and `people[].doneThisWeek` count issues closed since Monday 00:00 in Asia/Seoul
   (not a rolling 7 days).
-- `attention` groups are ordered urgent, reviewWaiting, stale, unassigned. An issue shows only in the first group
+- `attention` groups are ordered urgent, reviewWaiting, unassigned, stale. An issue shows only in the first group
   it belongs to; each group is capped at 5, oldest first; `totals` are counted after de-duplication and before the cap.
   `totals.urgentNotStarted` is the number of listed-urgent issues whose status is `todo`.
   `counts.stale` is every stale open issue; `attention.totals.stale` only counts stale issues not already shown
-  in an earlier group (urgent, reviewWaiting), so it can be smaller.
+  in an earlier group (urgent, reviewWaiting, unassigned), so it can be smaller.
   Epics are excluded from `unassigned`.
 - `reviewWaiting` lists open PRs with review requested that are linked to an open issue (one entry per issue, the
   longest waiting PR). `waitingSince` is the PR's `github_updated_at`, so it is **approximate**: it moves whenever the PR
