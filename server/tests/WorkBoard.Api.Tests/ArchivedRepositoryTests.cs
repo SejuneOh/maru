@@ -50,9 +50,9 @@ public class ArchivedRepositoryTests(WebApplicationFactory<Program> factory) : I
         var live = await t.AddRepoAsync("live");
         var old = await t.AddRepoAsync("old");
         var off = await t.AddRepoAsync("off");
-        await t.AddIssueAsync(live, idle: TimeSpan.FromDays(10));
-        await t.AddIssueAsync(old, idle: TimeSpan.FromDays(20));
-        await t.AddIssueAsync(off, idle: TimeSpan.FromDays(30));
+        await t.AddIssueAsync(live, idle: TimeSpan.FromDays(10), assignee: 0);
+        await t.AddIssueAsync(old, idle: TimeSpan.FromDays(20), assignee: 0);
+        await t.AddIssueAsync(off, idle: TimeSpan.FromDays(30), assignee: 0);
         await ArchiveAsync(t, old);
         await t.ExecAsync("update repositories set sync_enabled = false where id = @off", new { off });
 
