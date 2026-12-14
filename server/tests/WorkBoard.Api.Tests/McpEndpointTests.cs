@@ -4,7 +4,9 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Dapper;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Npgsql;
 using WorkBoard.Api.Tests.Fakes;
 
 namespace WorkBoard.Api.Tests;
@@ -72,6 +74,7 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         Assert.Contains("list_issues", names);
         Assert.Contains("get_issue", names);
         Assert.Contains("search", names);
+        Assert.Contains("get_briefing", names);
     }
 
     [DbFact]
@@ -167,6 +170,138 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
 
         Assert.True(isError);
         Assert.Contains(message, text);
+    }
+
+    [DbFact]
+    public async Task Get_briefing_counts_changes_since_the_boundary_and_stays_in_the_overview_repositories()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var live = await t.AddRepoAsync("live");
+        var old = await t.AddRepoAsync("old");
+        var off = await t.AddRepoAsync("off");
+        // Stale for 7d + 1h: turned stale 1h ago; stale for 20d: turned stale long ago.
+        var fresh = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(7) + TimeSpan.FromHours(1), title: "fresh-stale", assignee: 0);
+        var ancient = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(20), title: "ancient-stale", assignee: 0);
+        var newUnassigned = await t.AddIssueAsync(live, title: "new-unassigned");
+        await t.ExecAsync("update issues set github_created_at = now() - interval '2 hours' where id = @id", new { id = newUnassigned });
+        var oldUnassigned = await t.AddIssueAsync(live, title: "old-unassigned");
+        // Created long ago without an assignee and turned stale 2h ago: new as stale, not as unassigned.
+        var looseStale = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(7) + TimeSpan.FromHours(2), title: "loose-fresh-stale");
+        await t.ExecAsync("update issues set github_created_at = now() - interval '30 days' where id = @id", new { id = looseStale });
+        await t.ExecAsync("update issues set github_created_at = now() - interval '3 days' where id = @id", new { id = oldUnassigned });
+        var review = await t.AddIssueAsync(live, title: "in-review", assignee: 0);
+        await t.AddPullRequestAsync(live, review, review: true);
+        await t.AddPullRequestAsync(live, null, state: "merged", age: TimeSpan.FromHours(2));
+        await t.AddPullRequestAsync(live, null, state: "merged", age: TimeSpan.FromDays(3));
+        await t.ExecAsync("insert into issue_events (tenant_id, issue_id, kind, at) values (@tid, @i, 'closed', now() - interval '1 hour'), (@tid, @i, 'closed', now() - interval '2 days'), (@tid, @i, 'status_set', now() - interval '1 hour'), (@tid, @i, 'reopened', now() - interval '1 hour')",
+            new { tid = t.Id, i = fresh });
+        await t.ExecAsync("insert into comments (tenant_id, issue_id, github_comment_id, body, github_created_at, github_updated_at) values (@tid, @i, @c1, 'x', now() - interval '1 hour', now()), (@tid, @i, @c2, 'y', now() - interval '3 days', now())",
+            new { tid = t.Id, i = fresh, c1 = TestTenant.NextId(), c2 = TestTenant.NextId() });
+        // Repositories the overview leaves out add nothing anywhere in the briefing.
+        var hiddenIssue = await t.AddIssueAsync(old, idle: TimeSpan.FromDays(8), title: "archived-stale");
+        var offIssue = await t.AddIssueAsync(off, title: "off-unassigned");
+        await t.AddPullRequestAsync(old, hiddenIssue, review: true);
+        await t.AddPullRequestAsync(off, null, state: "merged", age: TimeSpan.FromHours(1));
+        await t.ExecAsync("insert into issue_events (tenant_id, issue_id, kind, at) values (@tid, @i, 'closed', now()), (@tid, @j, 'closed', now())",
+            new { tid = t.Id, i = hiddenIssue, j = offIssue });
+        await t.ExecAsync("update repositories set archived = true where id = @old", new { old });
+        await t.ExecAsync("update repositories set sync_enabled = false where id = @off", new { off });
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_briefing", arguments = new { } }));
+
+        Assert.False(isError, text);
+        string[] Titles(string group, params string[] path) => data.GetProperty(group).EnumerateArray()
+            .Select(e => path.Aggregate(e, (x, p) => x.GetProperty(p)).GetString()!).ToArray();
+        Assert.Equal(["in-review"], Titles("reviewWaiting", "issue", "title"));
+        Assert.Equal(["loose-fresh-stale", "fresh-stale"], Titles("newlyStale", "issue", "title"));
+        Assert.Equal(["new-unassigned"], Titles("unassigned", "title"));
+        var changes = data.GetProperty("changes");
+        Assert.Equal(1, changes.GetProperty("closed").GetInt32());
+        Assert.Equal(1, changes.GetProperty("reopened").GetInt32());
+        Assert.Equal(1, changes.GetProperty("statusChanges").GetInt32());
+        Assert.Equal(1, changes.GetProperty("comments").GetInt32());
+        Assert.Equal(1, changes.GetProperty("pullRequestsMerged").GetInt32());
+        var totals = data.GetProperty("totals");
+        Assert.Equal(1, totals.GetProperty("reviewWaiting").GetInt32());
+        Assert.Equal(3, totals.GetProperty("stale").GetInt32());
+        Assert.Equal(3, totals.GetProperty("unassigned").GetInt32());
+
+        // A wider since brings the older items into the new groups; limit caps the list but not the totals.
+        var (_, wide, _) = await ToolAsync(await RpcAsync(c, "tools/call", new
+        {
+            name = "get_briefing",
+            arguments = new { since = (DateTime.UtcNow - TimeSpan.FromDays(30)).ToString("o"), limit = 1 },
+        }));
+        Assert.Single(wide.GetProperty("newlyStale").EnumerateArray());
+        Assert.Equal(3, wide.GetProperty("totals").GetProperty("stale").GetInt32());
+        Assert.Equal(2, wide.GetProperty("changes").GetProperty("closed").GetInt32());
+    }
+
+    [DbTheory]
+    [InlineData("not-a-time", "ISO 8601")]
+    [InlineData("2999-01-01T00:00:00Z", "future")]
+    [InlineData("2000-01-01T00:00:00Z", "within the last")]
+    public async Task Get_briefing_rejects_a_bad_since(string since, string message)
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, _, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_briefing", arguments = new { since } }));
+
+        Assert.True(isError);
+        Assert.Contains(message, text);
+    }
+
+    private static Task<List<dynamic>> CallsAsync(TestTenant t) =>
+        t.QueryAsync("select tool, ok from mcp_tool_calls where tenant_id = @tid order by called_at, tool", new { tid = t.Id });
+
+    [DbFact]
+    public async Task Each_call_of_a_known_tool_is_recorded_with_its_outcome()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+
+        await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+        await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_issue", arguments = new { } }));
+        await RpcAsync(c, "tools/call", new { name = "no_such_tool", arguments = new { } });
+        await RpcAsync(c, "tools/list");
+
+        var calls = await CallsAsync(t);
+        Assert.Equal([("get_issue", false), ("list_repositories", true)],
+            calls.OrderBy(r => (string)r.tool, StringComparer.Ordinal).Select(r => ((string)r.tool, (bool)r.ok)).ToArray());
+    }
+
+    [DbFact]
+    public async Task A_failure_to_record_a_call_does_not_fail_the_call()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+        var fn = "reject_calls_" + t.Suffix;
+        await using (var admin = new NpgsqlConnection(Environment.GetEnvironmentVariable("ConnectionStrings__Migrate")))
+        {
+            await admin.OpenAsync();
+            await admin.ExecuteAsync($"""
+                create function {fn}() returns trigger language plpgsql as $$
+                begin
+                  if new.tenant_id = '{t.Id}' then raise exception 'recording is down'; end if;
+                  return new;
+                end $$;
+                create trigger {fn} before insert on mcp_tool_calls for each row execute function {fn}();
+                """);
+            try
+            {
+                var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+
+                Assert.False(isError, text);
+                Assert.Equal(JsonValueKind.Array, data.ValueKind);
+                Assert.Empty(await CallsAsync(t));
+            }
+            finally
+            {
+                await admin.ExecuteAsync($"drop trigger {fn} on mcp_tool_calls; drop function {fn}()");
+            }
+        }
     }
 
     [DbFact]

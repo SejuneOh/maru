@@ -16,15 +16,20 @@ public sealed class MaintenanceOptions
     // Rows older than this are deleted. Never below the 24 hours a stored key stays usable.
     public int IdempotencyRetentionHours { get; set; } = 48;
 
+    // MCP tool call records older than this many days are deleted.
+    public int McpToolCallRetentionDays { get; set; } = 90;
+
     public int CleanupIntervalMinutes { get; set; } = 60;
 
     public TimeSpan IdempotencyRetention =>
         TimeSpan.FromHours(Math.Max(IdempotencyRetentionHours, Idempotency.Lifetime.TotalHours));
 
+    public TimeSpan McpToolCallRetention => TimeSpan.FromDays(Math.Max(McpToolCallRetentionDays, 14));
+
     public TimeSpan CleanupInterval => TimeSpan.FromMinutes(Math.Max(1, CleanupIntervalMinutes));
 }
 
-// Runs on the sync role (RLS bypassed): expired keys of every tenant go in one pass.
+// Runs on the sync role (RLS bypassed): expired keys and old MCP tool call records of every tenant go in one pass.
 public sealed class IdempotencyCleaner(
     [FromKeyedServices(DataKeys.Sync)] NpgsqlDataSource sync, IOptions<MaintenanceOptions> options)
 {
@@ -35,15 +40,21 @@ public sealed class IdempotencyCleaner(
         var retention = options.Value.IdempotencyRetention;
         await using var conn = await sync.OpenConnectionAsync(ct);
         var total = 0;
-        foreach (var table in new[] { "idempotency_keys", "tenant_create_keys" })
+        var callRetention = options.Value.McpToolCallRetention;
+        foreach (var (table, column, keep) in new[]
+                 {
+                     ("idempotency_keys", "created_at", retention),
+                     ("tenant_create_keys", "created_at", retention),
+                     ("mcp_tool_calls", "called_at", callRetention),
+                 })
         {
             int deleted;
             do
             {
                 deleted = await conn.ExecuteAsync(new CommandDefinition($"""
                     delete from {table}
-                     where ctid in (select ctid from {table} where created_at < now() - @retention limit @batch)
-                    """, new { retention, batch = BatchSize }, cancellationToken: ct));
+                     where ctid in (select ctid from {table} where {column} < now() - @retention limit @batch)
+                    """, new { retention = keep, batch = BatchSize }, cancellationToken: ct));
                 total += deleted;
             }
             while (deleted == BatchSize);
@@ -66,7 +77,7 @@ public sealed class IdempotencyCleanupWorker(
             {
                 var deleted = await cleaner.DeleteExpiredAsync(ct);
                 if (deleted > 0)
-                    logger.LogInformation("Deleted {Count} expired idempotency keys", deleted);
+                    logger.LogInformation("Deleted {Count} expired idempotency keys and old MCP tool call records", deleted);
                 await Task.Delay(options.Value.CleanupInterval, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
