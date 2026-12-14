@@ -22,8 +22,6 @@ export function headlineClauses(o: Overview, dict: Dict): { lead: Clause[]; rest
   if (has(t.urgentNotStarted)) clauses.push(h.urgent(t.urgent, t.urgentNotStarted));
   if (has(t.reviewWaiting)) clauses.push(h.reviewWaiting(t.reviewWaiting));
   if (has(t.unassigned)) clauses.push(h.unassigned(t.unassigned));
-  // counts.stale, not attention.totals.stale: the figure tile shows the same number.
-  if (has(o.counts.stale)) clauses.push(h.stale(o.counts.stale));
 
   if (clauses.length === 0) return { lead: [h.allClear(o.counts.inProgress)], rest: [] };
   return { lead: clauses.slice(0, 2), rest: clauses.slice(2) };
@@ -53,6 +51,18 @@ export function isEmptyTeam(o: Overview): boolean {
 export function oldestWaitDays(o: Overview): number | null {
   const waits = o.attention.reviewWaiting.map((r) => daysSince(r.pullRequest.waitingSince));
   return waits.length ? Math.max(...waits) : null;
+}
+
+/**
+ * Longest idle time over every stale issue, or null when the response cannot give it exactly.
+ * `attention.stale` is capped but oldest first, so its first entry is the oldest of that group. The group
+ * leaves out stale issues already listed under urgent, review waiting or unassigned; when any are left out
+ * (`counts.stale` is larger), one of them may be older, so there is no exact answer.
+ */
+export function longestIdleDays(o: Overview): number | null {
+  const listed = o.attention.stale;
+  if (listed.length === 0 || o.counts.stale !== o.attention.totals.stale) return null;
+  return Math.max(...listed.map((s) => s.idleDays));
 }
 
 /** `yyyy-MM-dd` as a local date, so the sprint calendar does not shift with the UTC offset. */

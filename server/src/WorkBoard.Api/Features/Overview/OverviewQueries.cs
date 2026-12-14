@@ -96,12 +96,13 @@ public static class OverviewQueries
              order by i.github_updated_at, i.id
             """);
 
-        // An issue shows only in the first group it belongs to.
+        // An issue shows only in the first group it belongs to. Stale comes last: the overview shows it only as a
+        // count, so an issue that is also unassigned must land in unassigned to stay visible.
         var seen = new HashSet<Guid>();
         var urgent = urgentRows.Where(r => seen.Add(r.IssueId)).ToList();
         var review = reviewRows.Where(r => seen.Add(r.IssueId)).ToList();
-        var stale = staleRows.Where(r => seen.Add(r.IssueId)).ToList();
         var unassigned = unassignedRows.Where(r => seen.Add(r.IssueId)).ToList();
+        var stale = staleRows.Where(r => seen.Add(r.IssueId)).ToList();
 
         var actionRows = await s.QueryAsync<ActionRow>("""
             select a.id, a.text, n.id as note_id, n.title as note_title, n.held_at,
