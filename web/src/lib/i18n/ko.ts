@@ -547,7 +547,7 @@ export const ko = {
       myPr: " · 내 PR",
       waitTitle: "PR이 마지막으로 바뀐 때부터 센 값",
       days: (n: number) => `${n}일`,
-      staleCount: (n: number) => `7일 넘게 멈춘 일 ${n}건`,
+      staleCount: (n: number, num: string) => `7일 넘게 멈춘 일 ${num}건`,
       staleLongest: (days: number) => `가장 오래 멈춘 일 ${days}일째`,
       staleOpen: "보드에서 보기 →",
       unassignedWhy: "열린 일인데 맡은 사람이 없음",
