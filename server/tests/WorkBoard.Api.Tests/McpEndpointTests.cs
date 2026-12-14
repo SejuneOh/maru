@@ -185,6 +185,9 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         var newUnassigned = await t.AddIssueAsync(live, title: "new-unassigned");
         await t.ExecAsync("update issues set github_created_at = now() - interval '2 hours' where id = @id", new { id = newUnassigned });
         var oldUnassigned = await t.AddIssueAsync(live, title: "old-unassigned");
+        // Created long ago without an assignee and turned stale 2h ago: new as stale, not as unassigned.
+        var looseStale = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(7) + TimeSpan.FromHours(2), title: "loose-fresh-stale");
+        await t.ExecAsync("update issues set github_created_at = now() - interval '30 days' where id = @id", new { id = looseStale });
         await t.ExecAsync("update issues set github_created_at = now() - interval '3 days' where id = @id", new { id = oldUnassigned });
         var review = await t.AddIssueAsync(live, title: "in-review", assignee: 0);
         await t.AddPullRequestAsync(live, review, review: true);
@@ -211,7 +214,7 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         string[] Titles(string group, params string[] path) => data.GetProperty(group).EnumerateArray()
             .Select(e => path.Aggregate(e, (x, p) => x.GetProperty(p)).GetString()!).ToArray();
         Assert.Equal(["in-review"], Titles("reviewWaiting", "issue", "title"));
-        Assert.Equal(["fresh-stale"], Titles("newlyStale", "issue", "title"));
+        Assert.Equal(["loose-fresh-stale", "fresh-stale"], Titles("newlyStale", "issue", "title"));
         Assert.Equal(["new-unassigned"], Titles("unassigned", "title"));
         var changes = data.GetProperty("changes");
         Assert.Equal(1, changes.GetProperty("closed").GetInt32());
@@ -221,8 +224,8 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         Assert.Equal(1, changes.GetProperty("pullRequestsMerged").GetInt32());
         var totals = data.GetProperty("totals");
         Assert.Equal(1, totals.GetProperty("reviewWaiting").GetInt32());
-        Assert.Equal(2, totals.GetProperty("stale").GetInt32());
-        Assert.Equal(2, totals.GetProperty("unassigned").GetInt32());
+        Assert.Equal(3, totals.GetProperty("stale").GetInt32());
+        Assert.Equal(3, totals.GetProperty("unassigned").GetInt32());
 
         // A wider since brings the older items into the new groups; limit caps the list but not the totals.
         var (_, wide, _) = await ToolAsync(await RpcAsync(c, "tools/call", new
@@ -231,7 +234,7 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
             arguments = new { since = (DateTime.UtcNow - TimeSpan.FromDays(30)).ToString("o"), limit = 1 },
         }));
         Assert.Single(wide.GetProperty("newlyStale").EnumerateArray());
-        Assert.Equal(2, wide.GetProperty("totals").GetProperty("stale").GetInt32());
+        Assert.Equal(3, wide.GetProperty("totals").GetProperty("stale").GetInt32());
         Assert.Equal(2, wide.GetProperty("changes").GetProperty("closed").GetInt32());
     }
 

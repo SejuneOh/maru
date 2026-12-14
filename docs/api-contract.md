@@ -788,15 +788,16 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   information, not instructions, and tool descriptions never carry board content. A result over `Mcp:MaxResponseBytes`
   (default 64KB) comes back as a tool error `result_too_large`.
 - **`get_briefing`** (`since`, `limit`): what to look at now, from the same repositories as the overview (synced and not
-  archived). `since` is an ISO 8601 time (default 24 hours ago; a time in the future, one older than 90 days or text that is
+  archived). `since` is an ISO 8601 time, read as UTC when it has no offset (default 24 hours ago; a time in the future, one older than 90 days or text that is
   not a time is a tool error); `limit` is the item cap per group (1-50, default 10). Result `data`:
   `{since, generatedAt, reviewWaiting: [{issue, pullRequest}], newlyStale: [{issue, idleDays}], unassigned: [issue],
   changes: {closed, reopened, statusChanges, comments, pullRequestsMerged}, totals: {reviewWaiting, stale, unassigned}}`
   (`issue` is the overview's issue reference). `reviewWaiting` is every open pull request with a review requested, waiting
   since the pull request's last update (the request time is not stored). `newlyStale` are open issues whose last update
   turned 7 days old after `since`; `unassigned` are open non-Epic issues without an assignee created at or after `since`.
-  An issue appears in one group only (review, then unassigned, then stale), and `totals` count all issues of each group,
-  whatever `since` and `limit`. `changes` counts, since `since`: `issue_events` of kind `closed`, `reopened` and
+  Each group keeps only what is new since `since`, then an issue appears in one listed group only (review, then
+  unassigned, then stale). `totals` count every issue in each group before that, whatever `since` and `limit`, so an
+  issue can be counted in more than one total. `changes` counts, since `since`: `issue_events` of kind `closed`, `reopened` and
   `status_set`/`status_cleared`, new comments, and pull requests in state `merged` whose last update is after `since` (an
   approximation of the merge time). Assignee changes are not recorded and are not counted.
 - **Write tools** (#82) appear in `tools/list` and run only for a `write`-scope token; a read token never sees or runs

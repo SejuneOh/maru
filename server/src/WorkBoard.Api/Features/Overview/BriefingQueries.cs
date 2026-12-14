@@ -23,18 +23,14 @@ public static class BriefingQueries
         var unassignedAll = await OverviewQueries.UnassignedRowsAsync(s);
         var staleAll = await OverviewQueries.StaleRowsAsync(s);
 
-        // An issue counts once, in the first group it belongs to (the overview's order, without urgent).
-        var seen = new HashSet<Guid>();
-        var reviewRows = review.Where(r => seen.Add(r.IssueId)).ToList();
-        var unassignedRows = unassignedAll.Where(r => seen.Add(r.IssueId)).ToList();
-        var staleRows = staleAll.Where(r => seen.Add(r.IssueId)).ToList();
-
-        // An issue turned stale when its last update reached the stale age, so it is new if that moment is after since.
+        // Each group is cut to what is new since `since` first; an issue then shows in the first group it is left in.
         var staleAge = TimeSpan.FromDays(OverviewQueries.StaleDays);
-        var newlyStale = staleRows.Where(r => r.UpdatedAt + staleAge >= since).Take(limit).ToList();
-        var newlyUnassigned = unassignedRows.Where(r => r.CreatedAt >= since).Take(limit).ToList();
+        var seen = new HashSet<Guid>();
+        var reviewRows = review.Where(r => seen.Add(r.IssueId)).Take(limit).ToList();
+        var newlyUnassigned = unassignedAll.Where(r => r.CreatedAt >= since && seen.Add(r.IssueId)).Take(limit).ToList();
+        var newlyStale = staleAll.Where(r => r.UpdatedAt + staleAge >= since && seen.Add(r.IssueId)).Take(limit).ToList();
 
-        var shown = reviewRows.Take(limit).Select(r => r.IssueId)
+        var shown = reviewRows.Select(r => r.IssueId)
             .Concat(newlyStale.Select(r => r.IssueId))
             .Concat(newlyUnassigned.Select(r => r.IssueId))
             .ToArray();
@@ -71,7 +67,7 @@ public static class BriefingQueries
             newlyStale.Where(r => refs.ContainsKey(r.IssueId)).Select(r => new StaleItem(refs[r.IssueId], r.IdleDays)).ToList(),
             newlyUnassigned.Where(r => refs.ContainsKey(r.IssueId)).Select(r => refs[r.IssueId]).ToList(),
             new BriefingChanges(changes!.Closed, changes.Reopened, changes.StatusChanges, changes.Comments, changes.PullRequestsMerged),
-            new BriefingTotals(reviewRows.Count, staleRows.Count, unassignedRows.Count));
+            new BriefingTotals(review.Count, staleAll.Count, unassignedAll.Count));
     }
 
     private sealed class ChangesRow

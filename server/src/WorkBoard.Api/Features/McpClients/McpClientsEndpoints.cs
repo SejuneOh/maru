@@ -96,6 +96,7 @@ public static class McpClients
                      (now() at time zone '{OverviewQueries.TimeZone}')::date - (@days - 1),
                      (now() at time zone '{OverviewQueries.TimeZone}')::date, interval '1 day') as d(day)
               left join mcp_tool_calls k on k.client_id = c.id and k.tenant_id = c.tenant_id
+                   and k.called_at >= ((now() at time zone '{OverviewQueries.TimeZone}')::date - (@days - 1))::timestamp at time zone '{OverviewQueries.TimeZone}'
                    and (k.called_at at time zone '{OverviewQueries.TimeZone}')::date = d.day::date
              where {(adminAll ? "true" : "c.owner_member_id = @memberId")}
              group by c.id, c.created_at, d.day
