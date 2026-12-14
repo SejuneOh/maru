@@ -769,7 +769,7 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
 - **Hardening**: the `Host` header must be in `Mcp:AllowedHosts` (default localhost only, so a DNS-rebinding host is
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
-- **Read tools**: `list_issues` (filters: status, person, label, stale, doneWithinDays, limit), `get_issue` (by UUID),
+- **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
   `search` (text, ≥2 chars), `get_overview`, `list_sprints`, `list_meeting_notes` (optional projectId),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is

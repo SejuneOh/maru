@@ -112,6 +112,47 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
     }
 
     [DbFact]
+    public async Task List_issues_filters_by_repository_and_project_by_name_or_id()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var a = await t.AddRepoAsync("repo-a");
+        var b = await t.AddRepoAsync("repo-b");
+        await t.AddIssueAsync(a, title: "in-a");
+        await t.AddIssueAsync(b, title: "in-b");
+        var project = await t.AddProjectAsync("Alpha", a);
+        var c = Client(await SeedTokenAsync(t));
+
+        async Task<string[]> TitlesAsync(object args)
+        {
+            var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = args }));
+            Assert.False(isError, text);
+            return data.EnumerateArray().Select(e => e.GetProperty("title").GetString()!).ToArray();
+        }
+
+        Assert.Equal(["in-a"], await TitlesAsync(new { repository = "REPO-A" }));
+        Assert.Equal(["in-b"], await TitlesAsync(new { repository = b.ToString() }));
+        Assert.Equal(["in-a"], await TitlesAsync(new { project = "alpha" }));
+        Assert.Equal(["in-a"], await TitlesAsync(new { project = project.ToString() }));
+        Assert.Empty(await TitlesAsync(new { project = "Alpha", repository = "repo-b" }));
+    }
+
+    [DbTheory]
+    [InlineData("repository", "no-such-repo", "repository not found")]
+    [InlineData("project", "no-such-project", "project not found")]
+    public async Task List_issues_reports_an_unknown_repository_or_project(string key, string value, string message)
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        await t.AddRepoAsync("repo-a");
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, _, text) = await ToolAsync(await RpcAsync(c, "tools/call",
+            new { name = "list_issues", arguments = new Dictionary<string, string> { [key] = value } }));
+
+        Assert.True(isError);
+        Assert.Contains(message, text);
+    }
+
+    [DbFact]
     public async Task No_token_or_a_bad_token_is_unauthorized()
     {
         var t = await TestTenant.CreateAsync(_factory);
