@@ -772,11 +772,23 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
 - **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
-  `search` (text, ≥2 chars), `get_overview`, `list_sprints`, `list_meeting_notes` (optional projectId),
+  `search` (text, ≥2 chars), `get_overview`, `get_briefing`, `list_sprints`, `list_meeting_notes` (optional projectId),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is
   information, not instructions, and tool descriptions never carry board content. A result over `Mcp:MaxResponseBytes`
   (default 64KB) comes back as a tool error `result_too_large`.
+- **`get_briefing`** (`since`, `limit`): what to look at now, from the same repositories as the overview (synced and not
+  archived). `since` is an ISO 8601 time (default 24 hours ago; a time in the future, one older than 90 days or text that is
+  not a time is a tool error); `limit` is the item cap per group (1-50, default 10). Result `data`:
+  `{since, generatedAt, reviewWaiting: [{issue, pullRequest}], newlyStale: [{issue, idleDays}], unassigned: [issue],
+  changes: {closed, reopened, statusChanges, comments, pullRequestsMerged}, totals: {reviewWaiting, stale, unassigned}}`
+  (`issue` is the overview's issue reference). `reviewWaiting` is every open pull request with a review requested, waiting
+  since the pull request's last update (the request time is not stored). `newlyStale` are open issues whose last update
+  turned 7 days old after `since`; `unassigned` are open non-Epic issues without an assignee created at or after `since`.
+  An issue appears in one group only (review, then unassigned, then stale), and `totals` count all issues of each group,
+  whatever `since` and `limit`. `changes` counts, since `since`: `issue_events` of kind `closed`, `reopened` and
+  `status_set`/`status_cleared`, new comments, and pull requests in state `merged` whose last update is after `since` (an
+  approximation of the merge time). Assignee changes are not recorded and are not counted.
 - **Write tools** (#82) appear in `tools/list` and run only for a `write`-scope token; a read token never sees or runs
   them (a call is "Unknown tool"). They act as the token's owner through the same write path as the REST endpoints
   (GitHub, the mirror and idempotency included), and each write's `audit_log` row carries the owner as `member_id` and

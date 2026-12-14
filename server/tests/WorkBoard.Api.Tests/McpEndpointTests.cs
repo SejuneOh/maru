@@ -72,6 +72,7 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         Assert.Contains("list_issues", names);
         Assert.Contains("get_issue", names);
         Assert.Contains("search", names);
+        Assert.Contains("get_briefing", names);
     }
 
     [DbFact]
@@ -164,6 +165,84 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
 
         var (isError, _, text) = await ToolAsync(await RpcAsync(c, "tools/call",
             new { name = "list_issues", arguments = new Dictionary<string, string> { [key] = value } }));
+
+        Assert.True(isError);
+        Assert.Contains(message, text);
+    }
+
+    [DbFact]
+    public async Task Get_briefing_counts_changes_since_the_boundary_and_stays_in_the_overview_repositories()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var live = await t.AddRepoAsync("live");
+        var old = await t.AddRepoAsync("old");
+        var off = await t.AddRepoAsync("off");
+        // Stale for 7d + 1h: turned stale 1h ago; stale for 20d: turned stale long ago.
+        var fresh = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(7) + TimeSpan.FromHours(1), title: "fresh-stale", assignee: 0);
+        var ancient = await t.AddIssueAsync(live, idle: TimeSpan.FromDays(20), title: "ancient-stale", assignee: 0);
+        var newUnassigned = await t.AddIssueAsync(live, title: "new-unassigned");
+        await t.ExecAsync("update issues set github_created_at = now() - interval '2 hours' where id = @id", new { id = newUnassigned });
+        var oldUnassigned = await t.AddIssueAsync(live, title: "old-unassigned");
+        await t.ExecAsync("update issues set github_created_at = now() - interval '3 days' where id = @id", new { id = oldUnassigned });
+        var review = await t.AddIssueAsync(live, title: "in-review", assignee: 0);
+        await t.AddPullRequestAsync(live, review, review: true);
+        await t.AddPullRequestAsync(live, null, state: "merged", age: TimeSpan.FromHours(2));
+        await t.AddPullRequestAsync(live, null, state: "merged", age: TimeSpan.FromDays(3));
+        await t.ExecAsync("insert into issue_events (tenant_id, issue_id, kind, at) values (@tid, @i, 'closed', now() - interval '1 hour'), (@tid, @i, 'closed', now() - interval '2 days'), (@tid, @i, 'status_set', now() - interval '1 hour'), (@tid, @i, 'reopened', now() - interval '1 hour')",
+            new { tid = t.Id, i = fresh });
+        await t.ExecAsync("insert into comments (tenant_id, issue_id, github_comment_id, body, github_created_at, github_updated_at) values (@tid, @i, @c1, 'x', now() - interval '1 hour', now()), (@tid, @i, @c2, 'y', now() - interval '3 days', now())",
+            new { tid = t.Id, i = fresh, c1 = TestTenant.NextId(), c2 = TestTenant.NextId() });
+        // Repositories the overview leaves out add nothing anywhere in the briefing.
+        var hiddenIssue = await t.AddIssueAsync(old, idle: TimeSpan.FromDays(8), title: "archived-stale");
+        var offIssue = await t.AddIssueAsync(off, title: "off-unassigned");
+        await t.AddPullRequestAsync(old, hiddenIssue, review: true);
+        await t.AddPullRequestAsync(off, null, state: "merged", age: TimeSpan.FromHours(1));
+        await t.ExecAsync("insert into issue_events (tenant_id, issue_id, kind, at) values (@tid, @i, 'closed', now()), (@tid, @j, 'closed', now())",
+            new { tid = t.Id, i = hiddenIssue, j = offIssue });
+        await t.ExecAsync("update repositories set archived = true where id = @old", new { old });
+        await t.ExecAsync("update repositories set sync_enabled = false where id = @off", new { off });
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_briefing", arguments = new { } }));
+
+        Assert.False(isError, text);
+        string[] Titles(string group, params string[] path) => data.GetProperty(group).EnumerateArray()
+            .Select(e => path.Aggregate(e, (x, p) => x.GetProperty(p)).GetString()!).ToArray();
+        Assert.Equal(["in-review"], Titles("reviewWaiting", "issue", "title"));
+        Assert.Equal(["fresh-stale"], Titles("newlyStale", "issue", "title"));
+        Assert.Equal(["new-unassigned"], Titles("unassigned", "title"));
+        var changes = data.GetProperty("changes");
+        Assert.Equal(1, changes.GetProperty("closed").GetInt32());
+        Assert.Equal(1, changes.GetProperty("reopened").GetInt32());
+        Assert.Equal(1, changes.GetProperty("statusChanges").GetInt32());
+        Assert.Equal(1, changes.GetProperty("comments").GetInt32());
+        Assert.Equal(1, changes.GetProperty("pullRequestsMerged").GetInt32());
+        var totals = data.GetProperty("totals");
+        Assert.Equal(1, totals.GetProperty("reviewWaiting").GetInt32());
+        Assert.Equal(2, totals.GetProperty("stale").GetInt32());
+        Assert.Equal(2, totals.GetProperty("unassigned").GetInt32());
+
+        // A wider since brings the older items into the new groups; limit caps the list but not the totals.
+        var (_, wide, _) = await ToolAsync(await RpcAsync(c, "tools/call", new
+        {
+            name = "get_briefing",
+            arguments = new { since = (DateTime.UtcNow - TimeSpan.FromDays(30)).ToString("o"), limit = 1 },
+        }));
+        Assert.Single(wide.GetProperty("newlyStale").EnumerateArray());
+        Assert.Equal(2, wide.GetProperty("totals").GetProperty("stale").GetInt32());
+        Assert.Equal(2, wide.GetProperty("changes").GetProperty("closed").GetInt32());
+    }
+
+    [DbTheory]
+    [InlineData("not-a-time", "ISO 8601")]
+    [InlineData("2999-01-01T00:00:00Z", "future")]
+    [InlineData("2000-01-01T00:00:00Z", "within the last")]
+    public async Task Get_briefing_rejects_a_bad_since(string since, string message)
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, _, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_briefing", arguments = new { since } }));
 
         Assert.True(isError);
         Assert.Contains(message, text);
