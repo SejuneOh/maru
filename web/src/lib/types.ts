@@ -23,10 +23,23 @@ export type Member = {
   removedAt?: string | null;
 };
 
+export type TenantSettings = {
+  sprintsEnabled: boolean;
+  sizeEnabled: boolean;
+  priorityEnabled: boolean;
+  meetingsEnabled: boolean;
+  milestonesEnabled: boolean;
+  peopleEnabled: boolean;
+};
+
+/** `PATCH /api/settings` (admin). Only the screen sections can be changed; leave a field out to keep it. */
+export type SettingsChange = Partial<Pick<TenantSettings, "meetingsEnabled" | "milestonesEnabled" | "peopleEnabled">>;
+
 export type Me = {
   member: Member;
   tenant: { id: string; name: string };
-  settings: { sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean };
+  /** Advanced fields (off by default) and screen sections (on by default). Off sections are only hidden. */
+  settings: TenantSettings;
 };
 
 /** Who sent an invitation; null once that member row is gone. */
@@ -48,6 +61,19 @@ export type Invitation = {
 /** `POST /api/invitations` 201. `token` is shown once (null in an `Idempotency-Key` replay); the link is `/join#<token>`. */
 export type CreatedInvitation = { invitation: Invitation; token: string | null };
 
+/** An AI note: `label` is set for kind "classify" (the reason, if any, is in `body`). */
+export type AiNote = {
+  id: string;
+  kind: "note" | "classify";
+  body: string;
+  label: string | null;
+  clientName: string | null;
+  createdBy: { githubLogin: string | null; displayName: string | null } | null;
+  createdAt: string;
+  /** Always false here; the MCP `get_issue` cuts long notes and sets it. */
+  bodyTruncated: boolean;
+};
+
 /** An AI tool (MCP client) access token. `token` is returned only once, when it is created. */
 export type McpClient = {
   id: string;
@@ -60,6 +86,8 @@ export type McpClient = {
   revokedAt: string | null;
   owner: { githubLogin: string; displayName: string | null } | null;
 };
+/** `GET /api/mcp-clients/usage`: 14 days per token (oldest first, today in Asia/Seoul last), zero-filled. */
+export type McpClientUsage = { clientId: string; days: { date: string; calls: number }[] };
 export type CreatedMcpClient = { client: McpClient; token: string | null };
 
 export type InviteError =
@@ -360,8 +388,20 @@ export type IssueDetail = BoardIssue & {
     createdAt: string;
   }[];
   meetingNotes: { id: string; title: string; heldAt: string }[];
-  /** The newest status, priority or size change someone made on the board; null when nobody has. */
-  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
+  /** Notes and classifications AI tools left on the issue (Maru only, newest first, at most 50). */
+  aiNotes: AiNote[];
+  /** How many AI notes the issue has in all (`aiNotes` holds the newest 50). */
+  aiNoteCount: number;
+  /**
+   * The newest status, priority or size change someone made on the board; null when nobody has.
+   * `via: "ai_tool"` when an AI tool made the change for `by`; `clientName` is that tool's name (null if the token is gone).
+   */
+  lastBoardChange: {
+    at: string;
+    by: { githubLogin: string | null; displayName: string | null };
+    via: "board" | "ai_tool";
+    clientName: string | null;
+  } | null;
 };
 
 /** `PATCH /api/issues/{id}/board` body. A present `null` clears the field. */
@@ -655,6 +695,21 @@ export type Overview = {
     note: { id: string; title: string } | null;
     snippet: string | null;
   }[];
+  /** Last 24 hours, newest first, at most 12. Text from AI tools is untrusted: render it as plain text only. */
+  aiActivity: AiActivityItem[];
+};
+
+/** An AI note or classification (`label`, reason in `snippet`), or an audited AI-tool write (`action`) on an issue. */
+export type AiActivityItem = {
+  kind: "note" | "classify" | "write";
+  at: string;
+  clientName: string | null;
+  owner: { githubLogin: string | null; displayName: string | null; avatarUrl: string | null } | null;
+  issue: { id: string; repositoryName: string; number: number; title: string };
+  label: string | null;
+  /** First 280 characters of the note body or classify reason. */
+  snippet: string | null;
+  action: string | null;
 };
 
 export type SearchResult = {

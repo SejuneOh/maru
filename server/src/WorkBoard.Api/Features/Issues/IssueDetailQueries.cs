@@ -67,11 +67,35 @@ public static class IssueDetailQueries
              order by n.held_at desc
             """, new { id });
 
+        var aiNotes = await s.QueryAsync<AiNoteRow>("""
+            select n.id, n.kind, n.body, n.extra ->> 'label' as label, c.name as client_name,
+                   m.github_login as created_by_login, m.display_name as created_by_name, n.created_at
+              from ai_notes n
+              left join mcp_clients c on c.id = n.mcp_client_id
+              left join members m on m.id = n.member_id
+             where n.issue_id = @id
+             order by n.created_at desc, n.id
+             limit 50
+            """, new { id });
+        var aiNoteCount = await s.QuerySingleOrDefaultAsync<int>("select count(*)::int from ai_notes where issue_id = @id", new { id });
+
         // Sync records closed/reopened without a member, so a member marks a change made on the board.
+        // Every board change writes one issue.board_update audit row (an issue created with a status, priority or size
+        // writes issue.create) at or after its event (closed/reopened are
+        // mirrored before the audit row is written); its mcp_client_id says whether an AI tool made the change.
         var boardChange = await s.QuerySingleOrDefaultAsync<BoardChangeRow>("""
-            select e.at, m.github_login, m.display_name
+            select e.at, m.github_login, m.display_name, a.mcp_client_id is not null as via_ai_tool, c.name as client_name
               from issue_events e
               join members m on m.id = e.member_id
+              left join lateral (
+                select a.mcp_client_id
+                  from audit_log a
+                 where a.target_type = 'issue' and a.target_id = e.issue_id and a.action in ('issue.board_update', 'issue.create')
+                   and a.member_id = e.member_id and a.created_at >= e.at
+                 order by a.created_at, a.id
+                 limit 1
+              ) a on true
+              left join mcp_clients c on c.id = a.mcp_client_id
              where e.issue_id = @id
                and e.kind in ('status_set', 'status_cleared', 'priority_set', 'size_set', 'closed', 'reopened')
              order by e.at desc, e.id
@@ -87,10 +111,17 @@ public static class IssueDetailQueries
                 .Select(p => new PullRequestDto(p.Id, p.Number, p.Title, p.State, p.Draft, p.ReviewRequested, p.HtmlUrl))
                 .ToList(),
             Comments = await CommentsAsync(s, comments, app),
+            AiNoteCount = aiNoteCount,
+            AiNotes = aiNotes
+                .Select(n => new AiNoteDto(n.Id, n.Kind, n.Body, n.Label, n.ClientName,
+                    n.CreatedByLogin is null && n.CreatedByName is null ? null : new CommentAuthor(n.CreatedByLogin, n.CreatedByName),
+                    n.CreatedAt))
+                .ToList(),
             MeetingNotes = meetingNotes.Select(n => new LinkedMeetingNote(n.Id, n.Title, n.HeldAt)).ToList(),
             LastBoardChange = boardChange is null
                 ? null
-                : new BoardChange(boardChange.At, new BoardChangeBy(boardChange.GithubLogin, boardChange.DisplayName)),
+                : new BoardChange(boardChange.At, new BoardChangeBy(boardChange.GithubLogin, boardChange.DisplayName),
+                    boardChange.ViaAiTool ? "ai_tool" : "board", boardChange.ClientName),
         };
     }
 
@@ -179,11 +210,25 @@ public static class IssueDetailQueries
         public DateTime CreatedAt { get; set; }
     }
 
+    private sealed class AiNoteRow
+    {
+        public Guid Id { get; set; }
+        public string Kind { get; set; } = "";
+        public string Body { get; set; } = "";
+        public string? Label { get; set; }
+        public string? ClientName { get; set; }
+        public string? CreatedByLogin { get; set; }
+        public string? CreatedByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
     private sealed class BoardChangeRow
     {
         public DateTime At { get; set; }
         public string? GithubLogin { get; set; }
         public string? DisplayName { get; set; }
+        public bool ViaAiTool { get; set; }
+        public string? ClientName { get; set; }
     }
 
     private sealed class NoteRow

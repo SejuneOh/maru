@@ -34,6 +34,7 @@ public static class DataServiceCollectionExtensions
         services.AddScoped<Features.Issues.BoardFieldWrites>();
         services.AddScoped<Features.Issues.AssigneeWrites>();
         services.AddScoped<Features.Issues.CommentWrites>();
+        services.AddScoped<Features.Issues.AiNoteWrites>();
         return services;
     }
 

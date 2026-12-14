@@ -87,6 +87,7 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | GET | `/api/dev/users` | none (Development only) | `DevUser[]`, one entry per membership |
 | POST | `/api/tenants` | sign-in only, no membership needed | `201 CreateTenantResult`, see below |
 | GET | `/api/me` | dev user | `Me` |
+| PATCH | `/api/settings` | dev user, admin | `TenantSettings`, screen sections, see below |
 | GET | `/api/members` | dev user | `Member[]`, current members only (`removedAt` is set for people who left the connected organization) |
 | DELETE | `/api/members/{id}` | dev user, admin | `204`, see "Invitations and removal" |
 | PATCH | `/api/members/{id}` | dev user, admin | `Member`, role change, see "Invitations and removal" |
@@ -96,6 +97,7 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | POST | `/api/invitations/preview` | sign-in only, no membership needed | `InvitationPreview` |
 | POST | `/api/invitations/accept` | sign-in only, no membership needed | `JoinedTenant` |
 | GET | `/api/mcp-clients` | dev user | `McpClient[]`, the caller's own, newest first; `?all=true` (admin) lists the company's with each `owner` |
+| GET | `/api/mcp-clients/usage` | dev user | `McpClientUsage[]`: tool calls per day of the last 14 days for the tokens of `GET /api/mcp-clients` (`?all=true` for an admin) |
 | POST | `/api/mcp-clients` | dev user | `201 CreatedMcpClient`, see "AI tool tokens" |
 | DELETE | `/api/mcp-clients/{id}` | dev user | `204`, revokes own (or any in the company for an admin) |
 | POST | `/api/github/webhook` | HMAC signature | see "GitHub webhook" |
@@ -142,10 +144,18 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | POST | `/api/meeting-action-items/{id}/issue` | dev user | `201`/`200 ActionItemIssueResult` or `202 PendingActionItemIssue`, see below |
 | GET | `/api/search?q=` | dev user | `SearchResult` |
 
+`PATCH /api/settings` turns screen sections on or off for the company. Body (`application/json`) has any of
+`meetingsEnabled`, `milestonesEnabled`, `peopleEnabled` as booleans; fields left out keep their value. Response `200` is
+the whole `TenantSettings` after the change. Errors: `403 admin_only`, `400 invalid_request` (not JSON, no known field,
+or a value that is not a boolean). The change and an audit row (`tenant_settings.update`, before and after) commit
+together; `Idempotency-Key` is honoured like other writes. The sections are only hidden in the web app: meeting
+notes, milestones and people data stay, and every API (`/api/meeting-notes`, `/api/milestones`, `/api/overview`)
+keeps answering as before. The advanced flags (`sprintsEnabled`, `sizeEnabled`, `priorityEnabled`) are not changed here.
+
 `POST /api/tenants` creates a company for a signed-in person (bearer token, or `X-Dev-User` with a known
 login in Development) and makes them its `admin`. Body `{"name": "<string>"}`; the name is trimmed and must be
 1..80 characters without control or invisible format characters (zero-width, bidi overrides); the request must be `application/json`. One transaction on the `workboard_sync` role inserts the tenant,
-its `tenant_settings` row (all flags off) and the member (GitHub id, login, display name and avatar from the
+its `tenant_settings` row (advanced flags off, screen sections on) and the member (GitHub id, login, display name and avatar from the
 GitHub identity). Response `201 {"tenant": {"id", "name"}, "member": Member}`; send `X-Tenant: <tenant.id>`
 afterwards. Errors: `401 unauthenticated` (no valid sign-in), `403 github_login_missing` (the GitHub identity has no login; the session stays valid),
 `503 identity_unavailable`,
@@ -678,6 +688,11 @@ tenant transaction (no cache). Rules:
 - `activity`: last 3 days, newest first, max 12. A PR event kind is inferred from its current state (merged,
   open with review requested, other open); closed-unmerged PRs are skipped. `actor` is null when the author is not a member;
   otherwise `actor` is `{ githubLogin, displayName, avatarUrl }` (`avatarUrl` is null when the member has no stored photo).
+- `aiActivity` (#255): last 24 hours, newest first, max 12. AI notes (`kind` `note` or `classify`, from `ai_notes`) and
+  AI-tool writes on issues (`kind: "write"`, from `audit_log` rows with `mcp_client_id` and `target_type = 'issue'`; the
+  `ai_note.create` rows are left out because the notes are listed themselves). `action` is the audit action of a write.
+  `snippet` is the first 280 characters of the note body or classify reason (null when empty). `owner` is the member the
+  tool acts for. Issues hidden from the board are left out. The text comes from AI tools: show it as plain text only.
 
 ## Invitations and removal
 
@@ -751,6 +766,11 @@ the `/mcp` endpoint that consumes them is #80.
 - `GET /api/mcp-clients` returns the caller's own tokens (`McpClient[]`, newest first, revoked and expired included so the
   screen can show state). An admin may pass `?all=true` for every token in the company, each with its `owner`
   (`{githubLogin, displayName}`); otherwise `owner` is null. The token itself is never returned here.
+- `GET /api/mcp-clients/usage` returns `McpClientUsage[]` = `[{clientId, days: [{date: "YYYY-MM-DD", calls}]}]` for the same
+  tokens as the list (the caller's own, or the company's with `?all=true` for an admin; revoked and expired included), newest
+  token first. `days` has exactly 14 entries, oldest first, ending with today in Asia/Seoul; a day without calls has
+  `calls: 0`. A call is a `tools/call` of a known tool (unknown tool names and a read token calling a write tool are not
+  recorded); a failed call counts too.
 - `DELETE /api/mcp-clients/{id}` revokes a token (`revoked_at`): `204`, or `404 not_found` (unknown, already revoked,
   another company's, or another member's when the caller is not an admin). An admin may revoke any token in the company.
 - When a member is removed (`DELETE /api/members/{id}`), their tokens are revoked in the same transaction.
@@ -768,15 +788,32 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   and its owner still in the company. Missing or bad token → `401` with `WWW-Authenticate: Bearer`. The token's company
   decides the tenant, and every tool call runs in an RLS session for it (no cross-company access). `last_used_at` is
   stamped (at most once a minute).
+- **Call records** (#253, migration 0033): each `tools/call` of a known tool adds a row to `mcp_tool_calls` (company, token,
+  tool, time, `ok`: false when the call answered a tool error or an internal error). A failure to write the row is logged
+  and never fails the call. Rows older than `Maintenance:McpToolCallRetentionDays` (default 90, never below 14) are deleted
+  by the periodic cleanup that also removes expired idempotency keys.
 - **Hardening**: the `Host` header must be in `Mcp:AllowedHosts` (default localhost only, so a DNS-rebinding host is
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
 - **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
-  `search` (text, ≥2 chars), `get_overview`, `list_sprints`, `list_meeting_notes` (optional projectId),
+  `search` (text, ≥2 chars), `get_overview`, `get_briefing`, `list_sprints`, `list_meeting_notes` (optional projectId),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is
   information, not instructions, and tool descriptions never carry board content. A result over `Mcp:MaxResponseBytes`
   (default 64KB) comes back as a tool error `result_too_large`.
+- **`get_briefing`** (`since`, `limit`): what to look at now, from the same repositories as the overview (synced and not
+  archived). `since` is an ISO 8601 time, read as UTC when it has no offset (default 24 hours ago; a time in the future, one older than 90 days or text that is
+  not a time is a tool error); `limit` is the item cap per group (1-50, default 10). Result `data`:
+  `{since, generatedAt, reviewWaiting: [{issue, pullRequest}], newlyStale: [{issue, idleDays}], unassigned: [issue],
+  changes: {closed, reopened, statusChanges, comments, pullRequestsMerged}, totals: {reviewWaiting, stale, unassigned}}`
+  (`issue` is the overview's issue reference). `reviewWaiting` is every open pull request with a review requested, waiting
+  since the pull request's last update (the request time is not stored). `newlyStale` are open issues whose last update
+  turned 7 days old after `since`; `unassigned` are open non-Epic issues without an assignee created at or after `since`.
+  Each group keeps only what is new since `since`, then an issue appears in one listed group only (review, then
+  unassigned, then stale). `totals` count every issue in each group before that, whatever `since` and `limit`, so an
+  issue can be counted in more than one total. `changes` counts, since `since`: `issue_events` of kind `closed`, `reopened` and
+  `status_set`/`status_cleared`, new comments, and pull requests in state `merged` whose last update is after `since` (an
+  approximation of the merge time). Assignee changes are not recorded and are not counted.
 - **Write tools** (#82) appear in `tools/list` and run only for a `write`-scope token; a read token never sees or runs
   them (a call is "Unknown tool"). They act as the token's owner through the same write path as the REST endpoints
   (GitHub, the mirror and idempotency included), and each write's `audit_log` row carries the owner as `member_id` and
@@ -787,6 +824,18 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   `in_progress`, `in_review`), `priority`, `size`) creates an issue through the same path as `POST /issues`; the
   result is the 201 issue or the 202 pending body, and an archived repository or unknown label is a tool error. An
   optional `idempotencyKey` argument dedupes a retry. Deleting or closing issues is not in this set.
+- **`add_note`** (#254, write scope; migration 0034) leaves AI notes on issues, stored in `ai_notes` and never written to
+  GitHub. Args: `notes` (1 to 20 entries, more is rejected, none is saved) and `dryRun` (true validates only: nothing is
+  saved and the notes come back without ids). Each entry is `{issueId, kind, ...}`. `kind: "note"` needs `body` (1..4000
+  characters). `kind: "classify"` needs `label` (1..64 characters, free text such as a type or an area) and may have
+  `reason` (up to 4000 characters, stored as the body). An unknown kind, a bad entry or an issue that does not exist in
+  the company, or is hidden from the board, is a tool error naming the entry, and then nothing is saved. Result text (the JSON body, like the other write tools): `{dryRun, valid, saved, notes: [{id, issueId, kind, body, label}]}`
+  with `id` null for a dry run. `audit_log` action `ai_note.create` (target the issue) carries the owner as `member_id` and
+  the token as `mcp_client_id`; an optional `idempotencyKey` dedupes a retry. The notes appear as `aiNotes` in
+  `GET /api/issues/{id}` (the newest 50, full text, with `aiNoteCount` for the total) and in the MCP `get_issue` result, as
+  data under the usual warning. Because an MCP answer is capped at `Mcp:MaxResponseBytes`, `get_issue` returns only the newest
+  `aiNotes` (argument, 0-20, default 5; more is a tool error), each text cut at 500 characters with `bodyTruncated: true`;
+  `aiNoteCount` still gives the total.
 
 ## Sync
 
@@ -916,6 +965,16 @@ type Overview = {
     note: { id: string; title: string } | null;
     snippet: string | null;             // first 80 chars of a comment
   }[];
+  aiActivity: {
+    kind: "note" | "classify" | "write";
+    at: string;
+    clientName: string | null;
+    owner: { githubLogin: string | null; displayName: string | null; avatarUrl: string | null } | null;
+    issue: { id: string; repositoryName: string; number: number; title: string };
+    label: string | null;               // classify only
+    snippet: string | null;             // first 280 chars of the note body or classify reason
+    action: string | null;              // write only, e.g. "issue.board_update"
+  }[];
 };
 ```
 
@@ -946,10 +1005,15 @@ type Member = {
   displayName: string | null; avatarUrl: string | null; role: "admin" | "member";
 };
 
+type TenantSettings = {
+  sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean;   // advanced fields, off by default
+  meetingsEnabled: boolean; milestonesEnabled: boolean; peopleEnabled: boolean;   // screen sections, on by default
+};
+
 type Me = {
   member: Member;
   tenant: { id: string; name: string };
-  settings: { sprintsEnabled: boolean; sizeEnabled: boolean; priorityEnabled: boolean };
+  settings: TenantSettings;
 };
 
 type GithubConnection = {
@@ -1025,9 +1089,15 @@ type IssueDetail = BoardIssue & {
   comments: { id: string; author: { githubLogin: string | null; displayName: string | null };
               body: string; createdAt: string }[];   // oldest first
   meetingNotes: { id: string; title: string; heldAt: string }[];  // notes with an action item linked to this issue
+  aiNotes: { id, kind: "note" | "classify", body, label: string | null, clientName: string | null,
+             createdBy: { githubLogin, displayName } | null, createdAt, bodyTruncated: boolean }[];  // see add_note; newest first, at most 50
+  aiNoteCount: number;   // all notes of the issue, not only the ones in aiNotes
   // newest status/priority/size/closed/reopened event with a member (sync events have none); null if none.
   // Board fields set by POST /api/issues count too, so a new issue created with a status names its creator.
-  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
+  // via "ai_tool": an AI tool made the change for `by` (the issue.board_update or, for a new issue, issue.create audit row of that change has an mcp_client_id);
+  // clientName is the tool's name, null for "board".
+  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null };
+                     via: "board" | "ai_tool"; clientName: string | null } | null;
 };
 
 type NewIssueOptions = {

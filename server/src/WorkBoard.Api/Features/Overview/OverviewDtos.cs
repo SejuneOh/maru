@@ -66,6 +66,12 @@ public sealed record ActivityItem(
     string Kind, DateTime At, ActivityActor? Actor, ActivityIssue? Issue, ActivityPullRequest? PullRequest,
     ActivityNote? Note, string? Snippet);
 
+/// <summary>Something an AI tool did in the last 24 hours: a note or classification, or a write on an issue.</summary>
+/// <param name="Kind">"note", "classify" or "write".</param>
+/// <param name="Action">The audit action of a write (for example issue.board_update); null for notes.</param>
+public sealed record AiActivityItem(
+    string Kind, DateTime At, string? ClientName, ActivityActor? Owner, ActivityIssue Issue, string? Label, string? Snippet, string? Action);
+
 public sealed record Overview(
     DateTime GeneratedAt,
     OverviewCounts Counts,
@@ -75,4 +81,5 @@ public sealed record Overview(
     OverviewSprint? Sprint,
     object? Milestones,
     IReadOnlyList<OverviewActionItem> ActionItems,
-    IReadOnlyList<ActivityItem> Activity);
+    IReadOnlyList<ActivityItem> Activity,
+    IReadOnlyList<AiActivityItem> AiActivity);

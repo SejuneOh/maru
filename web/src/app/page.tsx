@@ -6,7 +6,7 @@ import { RemainingTrend, WeeklyDone } from "@/components/Charts";
 import { Empty, ErrorBox, Loading } from "@/components/Feedback";
 import { useIssuePanel } from "@/components/useIssuePanel";
 import { ROW_ATTR } from "@/components/useShortcuts";
-import { Avatar, Card, Dot, ExternalIcon, Flag, Kbd, MilestoneIcon, ProgressBar, StatusBadge, progressLine } from "@/components/ui";
+import { AiTag, Avatar, Card, Dot, ExternalIcon, Flag, Kbd, MilestoneIcon, ProgressBar, StatusBadge, progressLine } from "@/components/ui";
 import { MILESTONES_PATH, useApi } from "@/lib/api";
 import { useFormat, useT } from "@/lib/i18n";
 import { STATUS_DOT, daysSince, percent, safeHttpUrl } from "@/lib/labels";
@@ -55,12 +55,19 @@ export default function OverviewPage() {
           <section className="reveal order-1 col-span-full min-w-0 [animation-delay:30ms]" aria-labelledby="att">
             <Attention o={o} myLogin={me.data?.member.githubLogin ?? null} />
           </section>
-          <section className="reveal order-2 col-span-full min-w-0 [animation-delay:60ms]" aria-labelledby="people">
-            <People o={o} myId={me.data?.member.githubUserId ?? null} />
-          </section>
+          {settings.peopleEnabled && (
+            <section className="reveal order-2 col-span-full min-w-0 [animation-delay:60ms]" aria-labelledby="people">
+              <People o={o} myId={me.data?.member.githubUserId ?? null} />
+            </section>
+          )}
           <section className="reveal order-5 col-span-full min-w-0 [animation-delay:90ms]" aria-labelledby="feed">
             <Activity o={o} />
           </section>
+          {o && o.aiActivity.length > 0 && (
+            <section className="reveal order-6 col-span-full min-w-0 [animation-delay:120ms]" aria-labelledby="ai">
+              <AiActivity items={o.aiActivity} />
+            </section>
+          )}
         </div>
         <div className="contents min-[1440px]:flex min-[1440px]:min-w-0 min-[1440px]:flex-col min-[1440px]:gap-6">
           {settings.sprintsEnabled && o?.sprint && (
@@ -68,12 +75,18 @@ export default function OverviewPage() {
               <Sprint sprint={o.sprint} />
             </section>
           )}
-          <section className="reveal order-3 min-w-0 [animation-delay:60ms]" aria-labelledby="proj">
+          {/* Without the meetings card the projects card takes the whole row up to 1439px. */}
+          <section
+            className={`reveal order-3 min-w-0 [animation-delay:60ms] ${settings.meetingsEnabled ? "" : "min-[768px]:col-span-full min-[1440px]:col-span-1"}`}
+            aria-labelledby="proj"
+          >
             <Projects o={o} />
           </section>
-          <section className="reveal order-4 min-w-0 [animation-delay:90ms]" aria-labelledby="actions">
-            <ActionItems o={o} myLogin={me.data?.member.githubLogin ?? null} />
-          </section>
+          {settings.meetingsEnabled && (
+            <section className="reveal order-4 min-w-0 [animation-delay:90ms]" aria-labelledby="actions">
+              <ActionItems o={o} myLogin={me.data?.member.githubLogin ?? null} />
+            </section>
+          )}
         </div>
       </div>
     </div>
@@ -136,7 +149,7 @@ function Headline({ o }: { o: Overview }) {
 
   const { lead, rest } = headlineClauses(o, t);
   const allClear = lead.length === 1 && rest.length === 0 && o.attention.totals.reviewWaiting === 0;
-  const good = clearNotes(o, settings.priorityEnabled, t);
+  const good = clearNotes(o, settings, t);
   const sub = rest.length ? t.overview.headline.rest(rest.map(clauseText).join(" ")) : allClear ? "" : good.slice(0, 2).map((g) => `${g}.`).join(" ");
 
   return (
@@ -344,8 +357,9 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
   const a = o.attention;
   const tt = a.totals;
   // Stale work is not counted here; StaleSummary shows it as one line below the groups.
-  const sum = tt.urgent + tt.reviewWaiting + tt.unassigned + tt.actionItemsWithoutIssue;
-  const clear = clearNotes(o, settings.priorityEnabled, t);
+  const noIssue = settings.meetingsEnabled ? tt.actionItemsWithoutIssue : 0;
+  const sum = tt.urgent + tt.reviewWaiting + tt.unassigned + noIssue;
+  const clear = clearNotes(o, settings, t);
 
   if (sum === 0)
     return card(
@@ -404,7 +418,7 @@ function Attention({ o, myLogin }: { o: O; myLogin: string | null }) {
           ))}
         </Group>
       )}
-      {a.actionItemsWithoutIssue.length > 0 && (
+      {settings.meetingsEnabled && a.actionItemsWithoutIssue.length > 0 && (
         <Group flag={<Flag>{t.common.noIssue}</Flag>} total={tt.actionItemsWithoutIssue} why={at.noIssueWhy} more={{ href: "/notes", shown: a.actionItemsWithoutIssue.length }}>
           {a.actionItemsWithoutIssue.map((item) => (
             <li key={item.id}>
@@ -570,6 +584,7 @@ function People({ o, myId }: { o: O; myId: number | null }) {
 /* 4. Projects, sprint, milestones ------------------------------------------------------------- */
 
 function Projects({ o }: { o: O }) {
+  const settings = useSettings();
   const t = useT();
   const fmt = useFormat();
   const pj = t.overview.projects;
@@ -637,7 +652,7 @@ function Projects({ o }: { o: O }) {
                       {/* The link's ::after covers the whole row, so every cell opens the project. */}
                       <Link
                         href={`/projects?project=${p.id}`}
-                        title={latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}
+                        title={!settings.meetingsEnabled ? undefined : latestNote ? pj.meeting(fmt.relativeDays(latestNote.heldAt)) : pj.noMeeting}
                         className="flex min-w-0 items-center gap-2 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
                       >
                         <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-mark" style={{ background: p.color ?? "var(--wb-muted)" }} />
@@ -672,7 +687,7 @@ function Projects({ o }: { o: O }) {
         </div>
       )}
 
-      <Milestones />
+      {settings.milestonesEnabled && <Milestones />}
     </>,
   );
 }
@@ -931,11 +946,58 @@ const KIND_DOT: Record<ActivityKind, string | null> = {
   meeting_note: null,
 };
 
+/** What AI tools noted or changed in the last 24 hours. The text is untrusted, so it stays plain text. */
+function AiActivity({ items }: { items: Overview["aiActivity"] }) {
+  const { open } = useIssuePanel();
+  const t = useT();
+  const fmt = useFormat();
+  const ai = t.overview.ai;
+  return (
+    <Card id="ai" title={ai.title} count={items.length} hint={ai.hint} className="@container">
+      <ul className="pb-2">
+        {items.map((e, i) => (
+          <li key={`${e.at}-${i}`}>
+            <button
+              type="button"
+              {...row}
+              onClick={() => open(e.issue.id)}
+              className="relative grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-5 py-3 text-left transition-colors duration-[120ms] ease-tool after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden hover:bg-hover focus-visible:bg-hover focus-visible:-outline-offset-2"
+            >
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-small">
+                <AiTag name={e.clientName ?? t.common.aiTool} className="max-w-[14rem]" />
+                <span className="font-medium text-ink">
+                  {e.kind === "write" ? ai.write(e.action ?? "") : e.kind === "classify" ? ai.classify(e.label ?? "") : ai.note}
+                </span>
+                {e.owner && <span className="text-muted">{ai.forPerson(fmt.person(e.owner))}</span>}
+              </span>
+              <time dateTime={e.at} className="whitespace-nowrap text-small text-muted">
+                {fmt.relativeTime(e.at, true)}
+              </time>
+              <span className="col-span-2 flex min-w-0 items-baseline gap-2 text-ui">
+                <span className="shrink-0 font-mono text-meta text-muted">
+                  {e.issue.repositoryName} #{e.issue.number}
+                </span>
+                <span className="truncate">{e.issue.title}</span>
+              </span>
+              {e.snippet && (
+                <span className="col-span-2 line-clamp-2 whitespace-pre-line break-words border-l-2 border-dashed border-rule-strong pl-2.5 text-small text-ink-soft">
+                  {e.snippet}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 /** Keep the feed card short by default; the rest (the API returns at most 12) open on demand. */
 const ACTIVITY_LIMIT = 6;
 
 function Activity({ o }: { o: O }) {
   const { open } = useIssuePanel();
+  const settings = useSettings();
   const t = useT();
   const fmt = useFormat();
   const [expanded, setExpanded] = useState(false);
@@ -946,15 +1008,16 @@ function Activity({ o }: { o: O }) {
     </Card>
   );
   if (!o) return card(<Loading />);
-  if (o.activity.length === 0)
+  const events = settings.meetingsEnabled ? o.activity : o.activity.filter((e) => e.kind !== "meeting_note");
+  if (events.length === 0)
     return card(
       <div className="px-5 pb-5">
         <Empty>{av.empty}</Empty>
       </div>,
     );
 
-  const shown = expanded ? o.activity : o.activity.slice(0, ACTIVITY_LIMIT);
-  const hidden = o.activity.length - shown.length;
+  const shown = expanded ? events : events.slice(0, ACTIVITY_LIMIT);
+  const hidden = events.length - shown.length;
   const days: { label: string; events: Overview["activity"] }[] = [];
   for (const e of shown) {
     const label = fmt.dayLabel(e.at);

@@ -40,6 +40,19 @@ export function Avatar({ person, size = "md", ghost = false, ring = false }: { p
   );
 }
 
+/** Marks what an AI tool wrote or did: Mono "AI" · tool name, in a dashed ring. Never accent. */
+export function AiTag({ name, className = "" }: { name: string; className?: string }) {
+  return (
+    <span className={`tag tag-ai max-w-full ${className}`}>
+      <b className="font-mono font-semibold">AI</b>
+      <span aria-hidden className="text-faint">
+        ·
+      </span>
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
+
 /** Attention mark. `fill` is reserved for the strongest signal (urgent) to keep painted areas few. */
 export function Flag({ children, fill = false, className = "" }: { children: React.ReactNode; fill?: boolean; className?: string }) {
   return <span className={`flag ${fill ? "flag-fill" : ""} ${className}`}>{children}</span>;

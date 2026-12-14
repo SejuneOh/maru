@@ -21,6 +21,12 @@ internal static class McpTools
 {
     private const int DefaultLimit = 50;
     private const int MaxLimit = 200;
+    private const int BriefingLimit = 10;
+    private const int MaxBriefingLimit = 50;
+    private const int MaxBriefingDays = 90;
+    private const int DefaultAiNotes = 5;
+    private const int MaxAiNotes = 20;
+    private const int AiNoteChars = 500;
 
     public static readonly McpTool[] All =
     [
@@ -59,13 +65,21 @@ internal static class McpTools
             },
         },
         new("get_issue",
-            "Full detail of one issue by its UUID: fields, assignees, linked PRs, sub-issues, comments and meetings.",
-            Schema(new { id = Str("The issue UUID (from list_issues).") }))
+            "Full detail of one issue by its UUID: fields, assignees, linked PRs, sub-issues, comments, meetings and the newest AI notes (aiNotes, shortened; aiNoteCount is the total).",
+            Schema(new
+            {
+                id = Str("The issue UUID (from list_issues)."),
+                aiNotes = Int("How many of the newest AI notes to include, 0-20 (default 5). Each note text is cut at 500 characters (bodyTruncated)."),
+            }))
         {
             RunAsync = async (s, a, gh) =>
             {
                 var id = Get.Guid(a, "id") ?? throw new ToolException("id (a UUID) is required");
-                return await IssueDetailQueries.GetAsync(s, id, gh) ?? throw new ToolException("issue not found");
+                var notes = Get.Int(a, "aiNotes") ?? DefaultAiNotes;
+                if (notes is < 0 or > MaxAiNotes)
+                    throw new ToolException($"aiNotes must be between 0 and {MaxAiNotes}");
+                var detail = await IssueDetailQueries.GetAsync(s, id, gh) ?? throw new ToolException("issue not found");
+                return detail with { AiNotes = detail.AiNotes.Take(notes).Select(ShortenNote).ToList() };
             },
         },
         new("search",
@@ -85,6 +99,32 @@ internal static class McpTools
             Schema(new { }))
         {
             RunAsync = async (s, _, _) => await OverviewQueries.BuildAsync(s),
+        },
+        new("get_briefing",
+            "What to look at now, in one call: pull requests waiting for review, issues that became stale since a point in time, open issues without an assignee created since then, counts of what changed since then (closed, reopened, status changes, comments, merged pull requests) and totals. Optional: since (ISO 8601 time, default 24 hours ago, at most 90 days back), limit (items per group, 1-50, default 10).",
+            Schema(new
+            {
+                since = Str("Start of the period, ISO 8601 (for example 2026-01-31T09:00:00Z). Default: 24 hours ago."),
+                limit = Int("Maximum items per group (1-50, default 10)."),
+            }))
+        {
+            RunAsync = async (s, a, _) =>
+            {
+                var now = DateTime.UtcNow;
+                var since = now - TimeSpan.FromHours(24);
+                if (Get.Str(a, "since") is { } raw)
+                {
+                    if (!DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                        throw new ToolException("since must be an ISO 8601 time, for example 2026-01-31T09:00:00Z");
+                    since = parsed.UtcDateTime;
+                }
+                if (since > now)
+                    throw new ToolException("since must not be in the future");
+                if (since < now - TimeSpan.FromDays(MaxBriefingDays))
+                    throw new ToolException($"since must be within the last {MaxBriefingDays} days");
+                return await BriefingQueries.BuildAsync(s, since, Math.Clamp(Get.Int(a, "limit") ?? BriefingLimit, 1, MaxBriefingLimit));
+            },
         },
         new("list_sprints",
             "Sprints grouped as active, planned and recently closed. Empty when sprints are off for the company.",
@@ -161,6 +201,17 @@ internal static class McpTools
             1 => rows[0].Id,
             _ => throw new ToolException($"project name is ambiguous: {value}; use the UUID"),
         };
+    }
+
+    // The answer is capped in bytes, so an issue with many long AI notes must not crowd the rest out.
+    private static AiNoteDto ShortenNote(AiNoteDto n)
+    {
+        if (n.Body.Length <= AiNoteChars)
+            return n;
+        var cut = AiNoteChars;
+        if (char.IsHighSurrogate(n.Body[cut - 1]))
+            cut--;
+        return n with { Body = n.Body[..cut], BodyTruncated = true };
     }
 
     private static async Task<object?> Limited(Task<List<BoardIssue>> task, int? limit) =>

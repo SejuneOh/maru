@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { AUTH_EVENT, GATE_EVENT, authEnabled, getAccessToken, getTenant, signOutIfStill } from "./auth";
 import type {
   Project,
+  SettingsChange,
+  TenantSettings,
   CreatedMcpClient,
   ActionItemIssueResult,
   AddCommentRequest,
@@ -251,6 +253,11 @@ export function updateProject(id: string, patch: { name?: string; repositoryIds?
 /** `DELETE /api/projects/{id}` (admin). */
 export async function deleteProject(id: string): Promise<void> {
   await request<null>(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** `PATCH /api/settings` (admin): turn screen sections on or off. Returns every setting. */
+export function updateSettings(change: SettingsChange): Promise<TenantSettings> {
+  return request<TenantSettings>("/api/settings", { method: "PATCH", body: change });
 }
 
 export const MCP_CLIENTS_PATH = "/api/mcp-clients";

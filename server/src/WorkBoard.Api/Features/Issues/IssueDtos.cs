@@ -48,11 +48,17 @@ public sealed record CommentAuthor(string? GithubLogin, string? DisplayName);
 
 public sealed record CommentDto(Guid Id, CommentAuthor Author, string Body, DateTime CreatedAt);
 
+public sealed record AiNoteDto(
+    Guid Id, string Kind, string Body, string? Label, string? ClientName, CommentAuthor? CreatedBy, DateTime CreatedAt,
+    bool BodyTruncated = false);
+
 public sealed record LinkedMeetingNote(Guid Id, string Title, DateTime HeldAt);
 
 public sealed record BoardChangeBy(string? GithubLogin, string? DisplayName);
 
-public sealed record BoardChange(DateTime At, BoardChangeBy By);
+/// <param name="Via">"board" for a change on the board, "ai_tool" when an AI tool (MCP) made it for <paramref name="By"/>.</param>
+/// <param name="ClientName">The AI tool's name; null for board changes or when the token is gone.</param>
+public sealed record BoardChange(DateTime At, BoardChangeBy By, string Via, string? ClientName);
 
 public record IssueDetail : BoardIssue
 {
@@ -66,5 +72,7 @@ public record IssueDetail : BoardIssue
     public IReadOnlyList<PullRequestDto> PullRequests { get; init; } = [];
     public IReadOnlyList<CommentDto> Comments { get; init; } = [];
     public IReadOnlyList<LinkedMeetingNote> MeetingNotes { get; init; } = [];
+    public IReadOnlyList<AiNoteDto> AiNotes { get; init; } = [];
+    public int AiNoteCount { get; init; }
     public BoardChange? LastBoardChange { get; init; }
 }
