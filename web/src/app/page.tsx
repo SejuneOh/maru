@@ -6,7 +6,7 @@ import { RemainingTrend, WeeklyDone } from "@/components/Charts";
 import { Empty, ErrorBox, Loading } from "@/components/Feedback";
 import { useIssuePanel } from "@/components/useIssuePanel";
 import { ROW_ATTR } from "@/components/useShortcuts";
-import { Avatar, Card, Dot, ExternalIcon, Flag, Kbd, MilestoneIcon, ProgressBar, StatusBadge, progressLine } from "@/components/ui";
+import { AiTag, Avatar, Card, Dot, ExternalIcon, Flag, Kbd, MilestoneIcon, ProgressBar, StatusBadge, progressLine } from "@/components/ui";
 import { MILESTONES_PATH, useApi } from "@/lib/api";
 import { useFormat, useT } from "@/lib/i18n";
 import { STATUS_DOT, daysSince, percent, safeHttpUrl } from "@/lib/labels";
@@ -61,6 +61,11 @@ export default function OverviewPage() {
           <section className="reveal order-5 col-span-full min-w-0 [animation-delay:90ms]" aria-labelledby="feed">
             <Activity o={o} />
           </section>
+          {o && o.aiActivity.length > 0 && (
+            <section className="reveal order-6 col-span-full min-w-0 [animation-delay:120ms]" aria-labelledby="ai">
+              <AiActivity items={o.aiActivity} />
+            </section>
+          )}
         </div>
         <div className="contents min-[1440px]:flex min-[1440px]:min-w-0 min-[1440px]:flex-col min-[1440px]:gap-6">
           {settings.sprintsEnabled && o?.sprint && (
@@ -930,6 +935,52 @@ const KIND_DOT: Record<ActivityKind, string | null> = {
   issue_closed: STATUS_DOT.done,
   meeting_note: null,
 };
+
+/** What AI tools noted or changed in the last 24 hours. The text is untrusted, so it stays plain text. */
+function AiActivity({ items }: { items: Overview["aiActivity"] }) {
+  const { open } = useIssuePanel();
+  const t = useT();
+  const fmt = useFormat();
+  const ai = t.overview.ai;
+  return (
+    <Card id="ai" title={ai.title} count={items.length} hint={ai.hint} className="@container">
+      <ul className="pb-2">
+        {items.map((e, i) => (
+          <li key={`${e.at}-${i}`}>
+            <button
+              type="button"
+              {...row}
+              onClick={() => open(e.issue.id)}
+              className="relative grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-5 py-3 text-left transition-colors duration-[120ms] ease-tool after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden hover:bg-hover focus-visible:bg-hover focus-visible:-outline-offset-2"
+            >
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-small">
+                <AiTag name={e.clientName ?? t.common.aiTool} className="max-w-[14rem]" />
+                <span className="font-medium text-ink">
+                  {e.kind === "write" ? ai.write(e.action ?? "") : e.kind === "classify" ? ai.classify(e.label ?? "") : ai.note}
+                </span>
+                {e.owner && <span className="text-muted">{ai.forPerson(fmt.person(e.owner))}</span>}
+              </span>
+              <time dateTime={e.at} className="whitespace-nowrap text-small text-muted">
+                {fmt.relativeTime(e.at, true)}
+              </time>
+              <span className="col-span-2 flex min-w-0 items-baseline gap-2 text-ui">
+                <span className="shrink-0 font-mono text-meta text-muted">
+                  {e.issue.repositoryName} #{e.issue.number}
+                </span>
+                <span className="truncate">{e.issue.title}</span>
+              </span>
+              {e.snippet && (
+                <span className="col-span-2 line-clamp-2 whitespace-pre-line break-words border-l-2 border-dashed border-rule-strong pl-2.5 text-small text-ink-soft">
+                  {e.snippet}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
 
 /** Keep the feed card short by default; the rest (the API returns at most 12) open on demand. */
 const ACTIVITY_LIMIT = 6;

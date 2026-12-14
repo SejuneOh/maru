@@ -24,6 +24,9 @@ internal static class McpTools
     private const int BriefingLimit = 10;
     private const int MaxBriefingLimit = 50;
     private const int MaxBriefingDays = 90;
+    private const int DefaultAiNotes = 5;
+    private const int MaxAiNotes = 20;
+    private const int AiNoteChars = 500;
 
     public static readonly McpTool[] All =
     [
@@ -62,13 +65,21 @@ internal static class McpTools
             },
         },
         new("get_issue",
-            "Full detail of one issue by its UUID: fields, assignees, linked PRs, sub-issues, comments and meetings.",
-            Schema(new { id = Str("The issue UUID (from list_issues).") }))
+            "Full detail of one issue by its UUID: fields, assignees, linked PRs, sub-issues, comments, meetings and the newest AI notes (aiNotes, shortened; aiNoteCount is the total).",
+            Schema(new
+            {
+                id = Str("The issue UUID (from list_issues)."),
+                aiNotes = Int("How many of the newest AI notes to include, 0-20 (default 5). Each note text is cut at 500 characters (bodyTruncated)."),
+            }))
         {
             RunAsync = async (s, a, gh) =>
             {
                 var id = Get.Guid(a, "id") ?? throw new ToolException("id (a UUID) is required");
-                return await IssueDetailQueries.GetAsync(s, id, gh) ?? throw new ToolException("issue not found");
+                var notes = Get.Int(a, "aiNotes") ?? DefaultAiNotes;
+                if (notes is < 0 or > MaxAiNotes)
+                    throw new ToolException($"aiNotes must be between 0 and {MaxAiNotes}");
+                var detail = await IssueDetailQueries.GetAsync(s, id, gh) ?? throw new ToolException("issue not found");
+                return detail with { AiNotes = detail.AiNotes.Take(notes).Select(ShortenNote).ToList() };
             },
         },
         new("search",
@@ -190,6 +201,17 @@ internal static class McpTools
             1 => rows[0].Id,
             _ => throw new ToolException($"project name is ambiguous: {value}; use the UUID"),
         };
+    }
+
+    // The answer is capped in bytes, so an issue with many long AI notes must not crowd the rest out.
+    private static AiNoteDto ShortenNote(AiNoteDto n)
+    {
+        if (n.Body.Length <= AiNoteChars)
+            return n;
+        var cut = AiNoteChars;
+        if (char.IsHighSurrogate(n.Body[cut - 1]))
+            cut--;
+        return n with { Body = n.Body[..cut], BodyTruncated = true };
     }
 
     private static async Task<object?> Limited(Task<List<BoardIssue>> task, int? limit) =>

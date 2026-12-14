@@ -15,7 +15,7 @@ import { Markdown } from "./Markdown";
 import { STATUS_KEYS } from "./BoardNotice";
 import { ErrorBox, Loading } from "./Feedback";
 import { PropertyMenu } from "./PropertyMenu";
-import { Avatar, Count, Dot, ExternalIcon, Flag, GitHubLink, Kbd, LabelChips, MilestoneIcon, StatusBadge } from "./ui";
+import { AiTag, Avatar, Count, Dot, ExternalIcon, Flag, GitHubLink, Kbd, LabelChips, MilestoneIcon, StatusBadge } from "./ui";
 import { STATUS_DOT } from "@/lib/labels";
 import { NewIssueForm } from "./NewIssueForm";
 import { NEW_ISSUE, useIssuePanel } from "./useIssuePanel";
@@ -351,7 +351,13 @@ export function IssuePanel() {
                 )}
                 {shown.lastBoardChange && (
                   <p className="mt-2 px-1 text-small text-muted">
-                    {t.edit.byBoard(fmt.person(shown.lastBoardChange.by), fmt.relativeTime(shown.lastBoardChange.at))}
+                    {shown.lastBoardChange.via === "ai_tool"
+                      ? t.edit.byAiTool(
+                          shown.lastBoardChange.clientName ?? t.common.aiTool,
+                          fmt.person(shown.lastBoardChange.by),
+                          fmt.relativeTime(shown.lastBoardChange.at),
+                        )
+                      : t.edit.byBoard(fmt.person(shown.lastBoardChange.by), fmt.relativeTime(shown.lastBoardChange.at))}
                   </p>
                 )}
               </header>
@@ -433,6 +439,27 @@ export function IssuePanel() {
                   <p className="text-small text-muted">{empty.map((x) => `${x} ${t.common.none}`).join(" · ")}</p>
                 ) : null;
               })()}
+
+              <Section title={p.aiNotes} count={shown.aiNotes.length} divided={false} hideWhenEmpty>
+                <li className="-mt-1 text-small text-muted">{p.aiNotesNote}</li>
+                {shown.aiNotes.map((n) => (
+                  <li key={n.id} className="border-l-2 border-dashed border-rule-strong py-0.5 pl-3 text-ui">
+                    <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-muted">
+                      <AiTag name={n.clientName ?? t.common.aiTool} />
+                      {n.createdBy && <span className="text-ink-soft">{p.aiFor(fmt.person(n.createdBy))}</span>}
+                      <span>{fmt.relativeDays(n.createdAt)}</span>
+                    </div>
+                    {/* AI text is untrusted: plain text only, no Markdown, no links. */}
+                    {n.kind === "classify" && (
+                      <p className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-small text-muted">{p.aiClassify}</span>
+                        <span className="font-medium break-words">{n.label}</span>
+                      </p>
+                    )}
+                    {n.body && <p className="whitespace-pre-wrap break-words">{n.body}</p>}
+                  </li>
+                ))}
+              </Section>
 
               <Section
                 title={p.conversation}

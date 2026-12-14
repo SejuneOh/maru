@@ -25,7 +25,8 @@ public static class OverviewQueries
         var (projects, sprint) = (await ProjectsAsync(s), await SprintAsync(s));
         var actionItems = await ActionItemsAsync(s);
         var activity = await ActivityAsync(s);
-        return new Overview(DateTime.UtcNow, counts, attention, people, projects, sprint, null, actionItems, activity);
+        var aiActivity = await AiActivityAsync(s);
+        return new Overview(DateTime.UtcNow, counts, attention, people, projects, sprint, null, actionItems, activity, aiActivity);
     }
 
     private static async Task<OverviewCounts> CountsAsync(TenantSession s)
@@ -344,6 +345,48 @@ public static class OverviewQueries
 
     // ---- activity ----
 
+    public const int AiActivityLimit = 12;
+
+    // AI notes and audited AI-tool writes on issues from the last 24 hours, newest first. Notes already have their own
+    // rows, so their ai_note.create audit rows are left out. Issues hidden from the board (issue_status) drop out.
+    private static async Task<List<AiActivityItem>> AiActivityAsync(TenantSession s)
+    {
+        var rows = await s.QueryAsync<AiActivityRow>("""
+            select * from (
+              select n.kind, n.created_at as at, c.name as client_name, m.github_login as owner_login,
+                     m.display_name as owner_name, m.avatar_url as owner_avatar, i.id as issue_id,
+                     r.name as issue_repository, i.number as issue_number, i.title as issue_title,
+                     n.extra ->> 'label' as label, nullif(left(n.body, 280), '') as snippet, null::text as action
+                from ai_notes n
+                join issues i on i.id = n.issue_id
+                join issue_status st on st.issue_id = i.id
+                join repositories r on r.id = i.repository_id
+                left join mcp_clients c on c.id = n.mcp_client_id
+                left join members m on m.id = n.member_id
+               where n.created_at > now() - interval '24 hours'
+              union all
+              select 'write', a.created_at, c.name, m.github_login, m.display_name, m.avatar_url, i.id,
+                     r.name, i.number, i.title, null, null, a.action
+                from audit_log a
+                join issues i on i.id = a.target_id
+                join issue_status st on st.issue_id = i.id
+                join repositories r on r.id = i.repository_id
+                left join mcp_clients c on c.id = a.mcp_client_id
+                left join members m on m.id = a.member_id
+               where a.mcp_client_id is not null and a.target_type = 'issue' and a.action <> 'ai_note.create'
+                 and a.created_at > now() - interval '24 hours'
+            ) x
+            order by at desc, issue_id
+            limit @limit
+            """, new { limit = AiActivityLimit });
+        return rows.Select(r => new AiActivityItem(
+                r.Kind, r.At, r.ClientName,
+                r.OwnerLogin is null && r.OwnerName is null ? null : new ActivityActor(r.OwnerLogin, r.OwnerName, r.OwnerAvatar),
+                new ActivityIssue(r.IssueId, r.IssueRepository, r.IssueNumber, r.IssueTitle),
+                r.Label, r.Snippet, r.Action))
+            .ToList();
+    }
+
     private static async Task<List<ActivityItem>> ActivityAsync(TenantSession s)
     {
         var rows = await s.QueryAsync<ActivityRow>("""
@@ -569,6 +612,23 @@ public static class OverviewQueries
         public int ScopeWeight { get; set; }
         public int DoneCount { get; set; }
         public int DoneWeight { get; set; }
+    }
+
+    private sealed class AiActivityRow
+    {
+        public string Kind { get; set; } = "";
+        public DateTime At { get; set; }
+        public string? ClientName { get; set; }
+        public string? OwnerLogin { get; set; }
+        public string? OwnerName { get; set; }
+        public string? OwnerAvatar { get; set; }
+        public Guid IssueId { get; set; }
+        public string IssueRepository { get; set; } = "";
+        public int IssueNumber { get; set; }
+        public string IssueTitle { get; set; } = "";
+        public string? Label { get; set; }
+        public string? Snippet { get; set; }
+        public string? Action { get; set; }
     }
 
     private sealed class ActivityRow

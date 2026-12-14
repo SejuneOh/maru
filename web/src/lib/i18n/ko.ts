@@ -96,6 +96,7 @@ export const ko = {
 
   common: {
     none: "없음",
+    aiTool: "AI 도구",
     loading: "불러오는 중",
     unassigned: "담당자 없음",
     unknownPerson: "알 수 없음",
@@ -315,6 +316,10 @@ export const ko = {
     pullRequests: "연결된 PR",
     children: "하위 일",
     meetings: "이 일이 나온 회의",
+    aiNotes: "AI 메모",
+    aiNotesNote: "AI 도구가 남긴 글입니다. 사람이 확인한 내용이 아닙니다.",
+    aiClassify: "분류",
+    aiFor: (name: string) => `${name}의 도구`,
     conversation: "대화",
     noBody: "설명이 없습니다.",
     prState: { open: "열림", closed: "닫힘", merged: "병합됨" },
@@ -396,6 +401,7 @@ export const ko = {
     change: (field: string, value: string) => `${field} 바꾸기, 지금 ${value}`,
     unset: "정하지 않음",
     byBoard: (name: string, when: string) => `보드에서 바꿈 · ${name} · ${when}`,
+    byAiTool: (tool: string, name: string, when: string) => `AI 도구로 바꿈 · ${tool} · ${name} · ${when}`,
     statusHint: "상태 바꾸기",
     busy: "앞 변경을 저장하는 중입니다. 끝난 뒤에 다시 바꿔 주세요.",
     movedTo: (ref: string, status: string) => `${ref} ${ro(status)} 옮김`,
@@ -625,6 +631,20 @@ export const ko = {
       hint: "최근 14일",
       notes: "회의록",
       empty: "최근 회의에서 남은 할 일이 없습니다.",
+    },
+    ai: {
+      title: "AI가 남긴 것",
+      hint: "최근 24시간",
+      classify: (label: string) => `분류: ${label}`,
+      note: "메모",
+      write: (action: string) =>
+        ({
+          "issue.board_update": "카드를 바꿈",
+          "issue.create": "이슈를 만듦",
+          "issue.comment": "댓글을 남김",
+          "issue.assignees_update": "담당자를 바꿈",
+        })[action] ?? "이슈를 바꿈",
+      forPerson: (name: string) => `${name}의 도구`,
     },
     activity: {
       title: "최근 흐름",

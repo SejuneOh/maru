@@ -243,4 +243,186 @@ public class McpWriteToolsTests(WebApplicationFactory<Program> factory) : IClass
         }
         Assert.Equal(0, writer.Calls);
     }
+
+    private static async Task<(bool IsError, JsonElement Data, string Text)> ToolAsync(HttpResponseMessage r)
+    {
+        var result = await ResultAsync(r);
+        var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
+        var isError = result.GetProperty("isError").GetBoolean();
+        return (isError, isError ? default : JsonDocument.Parse(text).RootElement, text);
+    }
+
+    [DbFact]
+    public async Task A_read_token_cannot_run_add_note()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, _) = await SeedTokenAsync(t, "read");
+        var c = Client(token);
+
+        Assert.DoesNotContain("add_note", await ToolNamesAsync(c));
+        var body = await (await CallAsync(c, "add_note", new { notes = new[] { new { issueId = issue, kind = "note", body = "x" } } }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(-32602, body.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(0, await t.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = t.Id }));
+    }
+
+    [DbFact]
+    public async Task A_write_token_saves_notes_and_the_issue_detail_and_get_issue_show_them()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, clientId) = await SeedTokenAsync(t, "write");
+        var c = Client(token);
+        Assert.Contains("add_note", await ToolNamesAsync(c));
+
+        var (isError, data, text) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            notes = new object[]
+            {
+                new { issueId = issue, kind = "note", body = "looks like a duplicate of the login bug" },
+                new { issueId = issue, kind = "classify", label = "bug", reason = "crash on save" },
+            },
+        }));
+
+        Assert.False(isError, text);
+        Assert.Equal(2, data.GetProperty("saved").GetInt32());
+        Assert.False(data.GetProperty("dryRun").GetBoolean());
+        var rows = await t.QueryAsync("select kind, body, extra::text as extra, mcp_client_id from ai_notes where tenant_id = @tid order by kind", new { tid = t.Id });
+        Assert.Equal(["classify", "note"], rows.Select(r => (string)r.kind).ToArray());
+        Assert.All(rows, r => Assert.Equal(clientId, (Guid)r.mcp_client_id));
+        Assert.Contains("\"label\"", (string)rows[0].extra);
+        Assert.Equal(2, await t.ScalarAsync<int>(
+            "select count(*)::int from audit_log where tenant_id = @tid and action = 'ai_note.create' and mcp_client_id = @clientId",
+            new { tid = t.Id, clientId }));
+
+        var detail = await t.GetAsync($"/api/issues/{issue}");
+        var notes = detail.GetProperty("aiNotes").EnumerateArray().ToDictionary(n => n.GetProperty("kind").GetString()!);
+        Assert.Equal("looks like a duplicate of the login bug", notes["note"].GetProperty("body").GetString());
+        Assert.Equal("bug", notes["classify"].GetProperty("label").GetString());
+        Assert.Equal("crash on save", notes["classify"].GetProperty("body").GetString());
+        Assert.Equal("test", notes["note"].GetProperty("clientName").GetString());
+        Assert.Equal(t.ViewerLogin, notes["note"].GetProperty("createdBy").GetProperty("githubLogin").GetString());
+
+        var (_, viaMcp, _) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue }));
+        Assert.Equal(2, viaMcp.GetProperty("data").GetProperty("aiNotes").GetArrayLength());
+    }
+
+    [DbFact]
+    public async Task Add_note_rejects_more_than_20_notes_and_saves_none()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, _) = await SeedTokenAsync(t, "write");
+        var c = Client(token);
+
+        object Notes(int n) => new { notes = Enumerable.Range(0, n).Select(i => new { issueId = issue, kind = "note", body = $"n{i}" }).ToArray() };
+        var (over, _, text) = await ToolAsync(await CallAsync(c, "add_note", Notes(21)));
+        var (exact, _, exactText) = await ToolAsync(await CallAsync(c, "add_note", Notes(20)));
+
+        Assert.True(over);
+        Assert.Contains("at most 20", text);
+        Assert.False(exact, exactText);
+        Assert.Equal(20, await t.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = t.Id }));
+    }
+
+    [DbFact]
+    public async Task Add_note_dry_run_validates_and_saves_nothing()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, _) = await SeedTokenAsync(t, "write");
+        var c = Client(token);
+
+        var (isError, data, text) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            dryRun = true,
+            notes = new[] { new { issueId = issue, kind = "classify", label = "bug" } },
+        }));
+        var (badError, _, badText) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            dryRun = true,
+            notes = new[] { new { issueId = issue, kind = "classify" } },
+        }));
+
+        Assert.False(isError, text);
+        var result = data;
+        Assert.True(result.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(1, result.GetProperty("valid").GetInt32());
+        Assert.Equal(0, result.GetProperty("saved").GetInt32());
+        Assert.True(badError);
+        Assert.Contains("label is required", badText);
+        Assert.Equal(0, await t.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = t.Id }));
+    }
+
+    [DbFact]
+    public async Task Add_note_rejects_an_issue_of_another_company_and_an_unknown_kind()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var other = await TestTenant.CreateAsync(_factory);
+        var mine = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var theirs = await other.AddIssueAsync(await other.AddRepoAsync("repo"));
+        var (token, _) = await SeedTokenAsync(t, "write");
+        var c = Client(token);
+
+        var (foreign, _, foreignText) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            notes = new[] { new { issueId = mine, kind = "note", body = "ok" }, new { issueId = theirs, kind = "note", body = "no" } },
+        }));
+        var (dry, _, _) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            dryRun = true, notes = new[] { new { issueId = theirs, kind = "note", body = "no" } },
+        }));
+        var (kind, _, kindText) = await ToolAsync(await CallAsync(c, "add_note", new
+        {
+            notes = new[] { new { issueId = mine, kind = "suggest", body = "x" } },
+        }));
+
+        Assert.True(foreign);
+        Assert.Contains("issue not found", foreignText);
+        Assert.True(dry);
+        Assert.True(kind);
+        Assert.Contains("kind must be one of", kindText);
+        Assert.Equal(0, await t.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = t.Id }));
+        Assert.Equal(0, await other.ScalarAsync<int>("select count(*)::int from ai_notes where tenant_id = @tid", new { tid = other.Id }));
+    }
+
+    [DbFact]
+    public async Task Get_issue_shortens_ai_notes_so_many_long_notes_do_not_exceed_the_result_size()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var issue = await t.AddIssueAsync(await t.AddRepoAsync("repo"));
+        var (token, clientId) = await SeedTokenAsync(t, "read");
+        var long4000 = new string('가', 4000);
+        for (var i = 0; i < 30; i++)
+            await t.ExecAsync(
+                "insert into ai_notes (tenant_id, issue_id, kind, body, mcp_client_id, created_at) values (@tid, @issue, 'note', @body, @clientId, now() - make_interval(mins => @i))",
+                new { tid = t.Id, issue, body = long4000, clientId, i });
+        var c = Client(token);
+
+        var (isError, data, text) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue }));
+
+        Assert.False(isError, text);
+        var detail = data.GetProperty("data");
+        Assert.Equal(30, detail.GetProperty("aiNoteCount").GetInt32());
+        var notes = detail.GetProperty("aiNotes").EnumerateArray().ToList();
+        Assert.Equal(5, notes.Count);
+        Assert.All(notes, n =>
+        {
+            Assert.Equal(500, n.GetProperty("body").GetString()!.Length);
+            Assert.True(n.GetProperty("bodyTruncated").GetBoolean());
+        });
+
+        var (_, none, _) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue, aiNotes = 0 }));
+        Assert.Equal(0, none.GetProperty("data").GetProperty("aiNotes").GetArrayLength());
+        var (tooMany, _, _) = await ToolAsync(await CallAsync(c, "get_issue", new { id = issue, aiNotes = 21 }));
+        Assert.True(tooMany);
+
+        // The screen still gets the newest 50 in full.
+        var rest = await t.GetAsync($"/api/issues/{issue}");
+        Assert.Equal(30, rest.GetProperty("aiNotes").GetArrayLength());
+        Assert.Equal(4000, rest.GetProperty("aiNotes")[0].GetProperty("body").GetString()!.Length);
+        Assert.False(rest.GetProperty("aiNotes")[0].GetProperty("bodyTruncated").GetBoolean());
+    }
 }

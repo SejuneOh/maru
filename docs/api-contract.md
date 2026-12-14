@@ -679,6 +679,11 @@ tenant transaction (no cache). Rules:
 - `activity`: last 3 days, newest first, max 12. A PR event kind is inferred from its current state (merged,
   open with review requested, other open); closed-unmerged PRs are skipped. `actor` is null when the author is not a member;
   otherwise `actor` is `{ githubLogin, displayName, avatarUrl }` (`avatarUrl` is null when the member has no stored photo).
+- `aiActivity` (#255): last 24 hours, newest first, max 12. AI notes (`kind` `note` or `classify`, from `ai_notes`) and
+  AI-tool writes on issues (`kind: "write"`, from `audit_log` rows with `mcp_client_id` and `target_type = 'issue'`; the
+  `ai_note.create` rows are left out because the notes are listed themselves). `action` is the audit action of a write.
+  `snippet` is the first 280 characters of the note body or classify reason (null when empty). `owner` is the member the
+  tool acts for. Issues hidden from the board are left out. The text comes from AI tools: show it as plain text only.
 
 ## Invitations and removal
 
@@ -810,6 +815,18 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   `in_progress`, `in_review`), `priority`, `size`) creates an issue through the same path as `POST /issues`; the
   result is the 201 issue or the 202 pending body, and an archived repository or unknown label is a tool error. An
   optional `idempotencyKey` argument dedupes a retry. Deleting or closing issues is not in this set.
+- **`add_note`** (#254, write scope; migration 0034) leaves AI notes on issues, stored in `ai_notes` and never written to
+  GitHub. Args: `notes` (1 to 20 entries, more is rejected, none is saved) and `dryRun` (true validates only: nothing is
+  saved and the notes come back without ids). Each entry is `{issueId, kind, ...}`. `kind: "note"` needs `body` (1..4000
+  characters). `kind: "classify"` needs `label` (1..64 characters, free text such as a type or an area) and may have
+  `reason` (up to 4000 characters, stored as the body). An unknown kind, a bad entry or an issue that does not exist in
+  the company, or is hidden from the board, is a tool error naming the entry, and then nothing is saved. Result text (the JSON body, like the other write tools): `{dryRun, valid, saved, notes: [{id, issueId, kind, body, label}]}`
+  with `id` null for a dry run. `audit_log` action `ai_note.create` (target the issue) carries the owner as `member_id` and
+  the token as `mcp_client_id`; an optional `idempotencyKey` dedupes a retry. The notes appear as `aiNotes` in
+  `GET /api/issues/{id}` (the newest 50, full text, with `aiNoteCount` for the total) and in the MCP `get_issue` result, as
+  data under the usual warning. Because an MCP answer is capped at `Mcp:MaxResponseBytes`, `get_issue` returns only the newest
+  `aiNotes` (argument, 0-20, default 5; more is a tool error), each text cut at 500 characters with `bodyTruncated: true`;
+  `aiNoteCount` still gives the total.
 
 ## Sync
 
@@ -939,6 +956,16 @@ type Overview = {
     note: { id: string; title: string } | null;
     snippet: string | null;             // first 80 chars of a comment
   }[];
+  aiActivity: {
+    kind: "note" | "classify" | "write";
+    at: string;
+    clientName: string | null;
+    owner: { githubLogin: string | null; displayName: string | null; avatarUrl: string | null } | null;
+    issue: { id: string; repositoryName: string; number: number; title: string };
+    label: string | null;               // classify only
+    snippet: string | null;             // first 280 chars of the note body or classify reason
+    action: string | null;              // write only, e.g. "issue.board_update"
+  }[];
 };
 ```
 
@@ -1048,9 +1075,15 @@ type IssueDetail = BoardIssue & {
   comments: { id: string; author: { githubLogin: string | null; displayName: string | null };
               body: string; createdAt: string }[];   // oldest first
   meetingNotes: { id: string; title: string; heldAt: string }[];  // notes with an action item linked to this issue
+  aiNotes: { id, kind: "note" | "classify", body, label: string | null, clientName: string | null,
+             createdBy: { githubLogin, displayName } | null, createdAt, bodyTruncated: boolean }[];  // see add_note; newest first, at most 50
+  aiNoteCount: number;   // all notes of the issue, not only the ones in aiNotes
   // newest status/priority/size/closed/reopened event with a member (sync events have none); null if none.
   // Board fields set by POST /api/issues count too, so a new issue created with a status names its creator.
-  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null } } | null;
+  // via "ai_tool": an AI tool made the change for `by` (the issue.board_update or, for a new issue, issue.create audit row of that change has an mcp_client_id);
+  // clientName is the tool's name, null for "board".
+  lastBoardChange: { at: string; by: { githubLogin: string | null; displayName: string | null };
+                     via: "board" | "ai_tool"; clientName: string | null } | null;
 };
 
 type NewIssueOptions = {

@@ -88,6 +88,7 @@ export const en: Dict = {
 
   common: {
     none: "None",
+    aiTool: "AI tool",
     loading: "Loading",
     unassigned: "Unassigned",
     unknownPerson: "Unknown",
@@ -305,6 +306,10 @@ export const en: Dict = {
     pullRequests: "Linked PRs",
     children: "Sub-issues",
     meetings: "From meetings",
+    aiNotes: "AI notes",
+    aiNotesNote: "Written by AI tools. Nobody has checked them.",
+    aiClassify: "Classified",
+    aiFor: (name) => `${name}'s tool`,
     conversation: "Conversation",
     noBody: "No description.",
     prState: { open: "Open", closed: "Closed", merged: "Merged" },
@@ -383,6 +388,7 @@ export const en: Dict = {
     change: (field, value) => `Change ${field.toLowerCase()}, now ${value}`,
     unset: "Not set",
     byBoard: (name, when) => `Changed on the board · ${name} · ${when}`,
+    byAiTool: (tool, name, when) => `Changed by an AI tool · ${tool} · ${name} · ${when}`,
     statusHint: "Set status",
     busy: "The previous change is still saving. Try again once it's done.",
     movedTo: (ref, status) => `Moved ${ref} to ${status}`,
@@ -615,6 +621,20 @@ export const en: Dict = {
       hint: "Last 14 days",
       notes: "Meeting notes",
       empty: "No open action items from recent meetings.",
+    },
+    ai: {
+      title: "Left by AI",
+      hint: "Last 24 hours",
+      classify: (label) => `Classified: ${label}`,
+      note: "Note",
+      write: (action) =>
+        ({
+          "issue.board_update": "Changed the card",
+          "issue.create": "Created the issue",
+          "issue.comment": "Commented",
+          "issue.assignees_update": "Changed assignees",
+        })[action] ?? "Changed the issue",
+      forPerson: (name) => `${name}'s tool`,
     },
     activity: {
       title: "Recent activity",
