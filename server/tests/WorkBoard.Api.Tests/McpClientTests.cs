@@ -212,4 +212,42 @@ public class McpClientTests(WebApplicationFactory<Program> factory) : IClassFixt
         Assert.Equal("invalid_expiry", await ErrorAsync(await CreateAsync(Client(t.ViewerLogin), "x", "read", 0)));
         Assert.Equal("invalid_name", await ErrorAsync(await CreateAsync(Client(t.ViewerLogin), "   ")));
     }
+
+    [DbFact]
+    public async Task Usage_lists_the_last_14_days_of_calls_per_token()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var (other, _) = await t.AddMemberAsync("other");
+        var (mine, _) = await CreatedAsync(Client(t.ViewerLogin), "mine");
+        var (idle, _) = await CreatedAsync(Client(t.ViewerLogin), "idle");
+        var (theirs, _) = await CreatedAsync(Client(other), "theirs");
+        async Task CallAsync(Guid client, string age) => await t.ExecAsync(
+            $"insert into mcp_tool_calls (tenant_id, client_id, tool, ok, called_at) values (@tid, @client, 'search', true, now() - interval '{age}')",
+            new { tid = t.Id, client });
+        await CallAsync(mine, "1 minute");
+        await CallAsync(mine, "2 minutes");
+        await CallAsync(mine, "13 days");
+        await CallAsync(mine, "30 days");
+        await CallAsync(theirs, "1 minute");
+
+        var usage = await (await Client(t.ViewerLogin).GetAsync("/api/mcp-clients/usage")).Content.ReadFromJsonAsync<JsonElement>();
+
+        var byClient = usage.EnumerateArray().ToDictionary(u => u.GetProperty("clientId").GetGuid(), u => u.GetProperty("days"));
+        Assert.Equal(new[] { mine, idle }.Order(), byClient.Keys.Order());
+        Assert.Equal(14, byClient[mine].GetArrayLength());
+        Assert.Equal(14, byClient[idle].GetArrayLength());
+        var dates = byClient[mine].EnumerateArray().Select(d => d.GetProperty("date").GetString()!).ToList();
+        Assert.Equal(dates.Order(StringComparer.Ordinal), dates);
+        var kst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul"));
+        Assert.Equal(kst.ToString("yyyy-MM-dd"), dates[^1]);
+        var calls = byClient[mine].EnumerateArray().Select(d => d.GetProperty("calls").GetInt32()).ToList();
+        Assert.Equal(3, calls.Sum());
+        Assert.All(byClient[idle].EnumerateArray(), d => Assert.Equal(0, d.GetProperty("calls").GetInt32()));
+
+        var asAdmin = await AdminAsync(t);
+        var all = await (await Client(asAdmin).GetAsync("/api/mcp-clients/usage?all=true")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3, all.GetArrayLength());
+        var plain = await (await Client(other).GetAsync("/api/mcp-clients/usage?all=true")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, plain.GetArrayLength());
+    }
 }

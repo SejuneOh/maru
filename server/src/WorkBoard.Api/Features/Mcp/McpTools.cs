@@ -21,6 +21,9 @@ internal static class McpTools
 {
     private const int DefaultLimit = 50;
     private const int MaxLimit = 200;
+    private const int BriefingLimit = 10;
+    private const int MaxBriefingLimit = 50;
+    private const int MaxBriefingDays = 90;
     private const int DefaultAiNotes = 5;
     private const int MaxAiNotes = 20;
     private const int AiNoteChars = 500;
@@ -96,6 +99,32 @@ internal static class McpTools
             Schema(new { }))
         {
             RunAsync = async (s, _, _) => await OverviewQueries.BuildAsync(s),
+        },
+        new("get_briefing",
+            "What to look at now, in one call: pull requests waiting for review, issues that became stale since a point in time, open issues without an assignee created since then, counts of what changed since then (closed, reopened, status changes, comments, merged pull requests) and totals. Optional: since (ISO 8601 time, default 24 hours ago, at most 90 days back), limit (items per group, 1-50, default 10).",
+            Schema(new
+            {
+                since = Str("Start of the period, ISO 8601 (for example 2026-01-31T09:00:00Z). Default: 24 hours ago."),
+                limit = Int("Maximum items per group (1-50, default 10)."),
+            }))
+        {
+            RunAsync = async (s, a, _) =>
+            {
+                var now = DateTime.UtcNow;
+                var since = now - TimeSpan.FromHours(24);
+                if (Get.Str(a, "since") is { } raw)
+                {
+                    if (!DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                        throw new ToolException("since must be an ISO 8601 time, for example 2026-01-31T09:00:00Z");
+                    since = parsed.UtcDateTime;
+                }
+                if (since > now)
+                    throw new ToolException("since must not be in the future");
+                if (since < now - TimeSpan.FromDays(MaxBriefingDays))
+                    throw new ToolException($"since must be within the last {MaxBriefingDays} days");
+                return await BriefingQueries.BuildAsync(s, since, Math.Clamp(Get.Int(a, "limit") ?? BriefingLimit, 1, MaxBriefingLimit));
+            },
         },
         new("list_sprints",
             "Sprints grouped as active, planned and recently closed. Empty when sprints are off for the company.",

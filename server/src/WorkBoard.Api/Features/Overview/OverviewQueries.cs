@@ -66,41 +66,9 @@ public static class OverviewQueries
                 """)
             : [];
 
-        var reviewRows = await s.QueryAsync<ReviewRow>("""
-            select issue_id, pr_number, pr_title, author_login, waiting_since
-              from (
-                select distinct on (i.id)
-                       i.id as issue_id, p.number as pr_number, p.title as pr_title,
-                       coalesce(am.github_login, gu.login) as author_login, p.github_updated_at as waiting_since
-                  from pull_requests p
-                  join issue_pull_requests ipr on ipr.pull_request_id = p.id
-                  join issues i on i.id = ipr.issue_id
-                  join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
-                  left join members am on am.github_user_id = p.author_github_id
-                  left join github_users gu on gu.tenant_id = p.tenant_id and gu.github_user_id = p.author_github_id
-                 where p.state = 'open' and p.review_requested and i.state = 'open'
-                 order by i.id, p.github_updated_at, p.id
-              ) w
-             order by waiting_since, issue_id
-            """);
-
-        var staleRows = await s.QueryAsync<StaleRow>("""
-            select i.id as issue_id,
-                   floor(extract(epoch from now() - i.github_updated_at) / 86400)::int as idle_days
-              from issues i
-              join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
-             where i.state = 'open' and i.github_updated_at < now() - make_interval(days => @staleDays)
-             order by i.github_updated_at, i.id
-            """, new { staleDays = StaleDays });
-
-        var unassignedRows = await s.QueryAsync<IssueIdRow>("""
-            select i.id as issue_id
-              from issues i
-              join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
-             where i.state = 'open' and coalesce(i.issue_type, '') <> 'Epic'
-               and not exists (select 1 from issue_assignees ia where ia.issue_id = i.id)
-             order by i.github_updated_at, i.id
-            """);
+        var reviewRows = await ReviewRowsAsync(s);
+        var staleRows = await StaleRowsAsync(s);
+        var unassignedRows = await UnassignedRowsAsync(s);
 
         // An issue shows only in the first group it belongs to. Stale comes last: the overview shows it only as a
         // count, so an issue that is also unassigned must land in unassigned to stay visible.
@@ -141,7 +109,54 @@ public static class OverviewQueries
             new AttentionTotals(urgent.Count, urgent.Count(r => r.Status == "todo"), review.Count, stale.Count, unassigned.Count, actionRows.Count));
     }
 
-    private static async Task<Dictionary<Guid, OverviewIssueRef>> LoadRefsAsync(TenantSession s, Guid[] ids)
+    // The three groups below are shared with the MCP briefing; each is ordered oldest first.
+    internal static async Task<List<ReviewRow>> ReviewRowsAsync(TenantSession s)
+    {
+        return await s.QueryAsync<ReviewRow>("""
+            select issue_id, pr_number, pr_title, author_login, waiting_since
+              from (
+                select distinct on (i.id)
+                       i.id as issue_id, p.number as pr_number, p.title as pr_title,
+                       coalesce(am.github_login, gu.login) as author_login, p.github_updated_at as waiting_since
+                  from pull_requests p
+                  join issue_pull_requests ipr on ipr.pull_request_id = p.id
+                  join issues i on i.id = ipr.issue_id
+                  join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
+                  left join members am on am.github_user_id = p.author_github_id
+                  left join github_users gu on gu.tenant_id = p.tenant_id and gu.github_user_id = p.author_github_id
+                 where p.state = 'open' and p.review_requested and i.state = 'open'
+                 order by i.id, p.github_updated_at, p.id
+              ) w
+             order by waiting_since, issue_id
+            """);
+    }
+
+    internal static async Task<List<StaleRow>> StaleRowsAsync(TenantSession s)
+    {
+        return await s.QueryAsync<StaleRow>("""
+            select i.id as issue_id,
+                   floor(extract(epoch from now() - i.github_updated_at) / 86400)::int as idle_days,
+                   i.github_updated_at as updated_at
+              from issues i
+              join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
+             where i.state = 'open' and i.github_updated_at < now() - make_interval(days => @staleDays)
+             order by i.github_updated_at, i.id
+            """, new { staleDays = StaleDays });
+    }
+
+    internal static async Task<List<IssueIdRow>> UnassignedRowsAsync(TenantSession s)
+    {
+        return await s.QueryAsync<IssueIdRow>("""
+            select i.id as issue_id, i.github_created_at as created_at
+              from issues i
+              join repositories r on r.id = i.repository_id and r.sync_enabled and not r.archived
+             where i.state = 'open' and coalesce(i.issue_type, '') <> 'Epic'
+               and not exists (select 1 from issue_assignees ia where ia.issue_id = i.id)
+             order by i.github_updated_at, i.id
+            """);
+    }
+
+    internal static async Task<Dictionary<Guid, OverviewIssueRef>> LoadRefsAsync(TenantSession s, Guid[] ids)
     {
         if (ids.Length == 0)
             return [];
@@ -447,13 +462,14 @@ public static class OverviewQueries
         public int DoneThisWeek { get; set; }
     }
 
-    private sealed class IssueIdRow
+    internal sealed class IssueIdRow
     {
         public Guid IssueId { get; set; }
         public string Status { get; set; } = "";
+        public DateTime CreatedAt { get; set; }
     }
 
-    private sealed class ReviewRow
+    internal sealed class ReviewRow
     {
         public Guid IssueId { get; set; }
         public int PrNumber { get; set; }
@@ -462,10 +478,11 @@ public static class OverviewQueries
         public DateTime WaitingSince { get; set; }
     }
 
-    private sealed class StaleRow
+    internal sealed class StaleRow
     {
         public Guid IssueId { get; set; }
         public int IdleDays { get; set; }
+        public DateTime UpdatedAt { get; set; }
     }
 
     private class MemberColumns

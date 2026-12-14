@@ -355,6 +355,35 @@ public class ProductionHardeningTests : IClassFixture<WebApplicationFactory<Prog
         Assert.Equal(["fresh"], left);
     }
 
+    [DbFact]
+    public async Task Cleanup_deletes_mcp_tool_calls_older_than_the_retention()
+    {
+        await using var t = await TestTenant.CreateAsync(_factory);
+        var member = await t.ScalarAsync<Guid>("select id from members where tenant_id = @tid", new { tid = t.Id });
+        var client = await t.ScalarAsync<Guid>("""
+            insert into mcp_clients (tenant_id, owner_member_id, name, token_hash, token_prefix, expires_at)
+            values (@tid, @member, 'c', decode(md5(@tid::text), 'hex'), 'wbm_cleanup00', now() + interval '1 day') returning id
+            """, new { tid = t.Id, member });
+        foreach (var (tool, age) in new[] { ("old", "100 days"), ("recent", "30 days"), ("fresh", "1 hour") })
+            await t.ExecAsync(
+                $"insert into mcp_tool_calls (tenant_id, client_id, tool, ok, called_at) values (@tid, @client, @tool, true, now() - interval '{age}')",
+                new { tid = t.Id, client, tool });
+        var cleaner = _factory.Services.GetRequiredService<IdempotencyCleaner>();
+
+        await cleaner.DeleteExpiredAsync(CancellationToken.None);
+
+        var left = (await t.QueryAsync("select tool from mcp_tool_calls where tenant_id = @tid", new { tid = t.Id }))
+            .Select(r => (string)r.tool).Order().ToList();
+        Assert.Equal(["fresh", "recent"], left);
+    }
+
+    [Fact]
+    public void Call_record_retention_is_never_shorter_than_the_usage_window()
+    {
+        Assert.Equal(TimeSpan.FromDays(14), new MaintenanceOptions { McpToolCallRetentionDays = 1 }.McpToolCallRetention);
+        Assert.Equal(TimeSpan.FromDays(90), new MaintenanceOptions().McpToolCallRetention);
+    }
+
     [Fact]
     public void Retention_is_never_shorter_than_the_key_lifetime()
     {

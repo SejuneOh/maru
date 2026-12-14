@@ -96,6 +96,7 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | POST | `/api/invitations/preview` | sign-in only, no membership needed | `InvitationPreview` |
 | POST | `/api/invitations/accept` | sign-in only, no membership needed | `JoinedTenant` |
 | GET | `/api/mcp-clients` | dev user | `McpClient[]`, the caller's own, newest first; `?all=true` (admin) lists the company's with each `owner` |
+| GET | `/api/mcp-clients/usage` | dev user | `McpClientUsage[]`: tool calls per day of the last 14 days for the tokens of `GET /api/mcp-clients` (`?all=true` for an admin) |
 | POST | `/api/mcp-clients` | dev user | `201 CreatedMcpClient`, see "AI tool tokens" |
 | DELETE | `/api/mcp-clients/{id}` | dev user | `204`, revokes own (or any in the company for an admin) |
 | POST | `/api/github/webhook` | HMAC signature | see "GitHub webhook" |
@@ -756,6 +757,11 @@ the `/mcp` endpoint that consumes them is #80.
 - `GET /api/mcp-clients` returns the caller's own tokens (`McpClient[]`, newest first, revoked and expired included so the
   screen can show state). An admin may pass `?all=true` for every token in the company, each with its `owner`
   (`{githubLogin, displayName}`); otherwise `owner` is null. The token itself is never returned here.
+- `GET /api/mcp-clients/usage` returns `McpClientUsage[]` = `[{clientId, days: [{date: "YYYY-MM-DD", calls}]}]` for the same
+  tokens as the list (the caller's own, or the company's with `?all=true` for an admin; revoked and expired included), newest
+  token first. `days` has exactly 14 entries, oldest first, ending with today in Asia/Seoul; a day without calls has
+  `calls: 0`. A call is a `tools/call` of a known tool (unknown tool names and a read token calling a write tool are not
+  recorded); a failed call counts too.
 - `DELETE /api/mcp-clients/{id}` revokes a token (`revoked_at`): `204`, or `404 not_found` (unknown, already revoked,
   another company's, or another member's when the caller is not an admin). An admin may revoke any token in the company.
 - When a member is removed (`DELETE /api/members/{id}`), their tokens are revoked in the same transaction.
@@ -773,15 +779,32 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   and its owner still in the company. Missing or bad token → `401` with `WWW-Authenticate: Bearer`. The token's company
   decides the tenant, and every tool call runs in an RLS session for it (no cross-company access). `last_used_at` is
   stamped (at most once a minute).
+- **Call records** (#253, migration 0033): each `tools/call` of a known tool adds a row to `mcp_tool_calls` (company, token,
+  tool, time, `ok`: false when the call answered a tool error or an internal error). A failure to write the row is logged
+  and never fails the call. Rows older than `Maintenance:McpToolCallRetentionDays` (default 90, never below 14) are deleted
+  by the periodic cleanup that also removes expired idempotency keys.
 - **Hardening**: the `Host` header must be in `Mcp:AllowedHosts` (default localhost only, so a DNS-rebinding host is
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
 - **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
-  `search` (text, ≥2 chars), `get_overview`, `list_sprints`, `list_meeting_notes` (optional projectId),
+  `search` (text, ≥2 chars), `get_overview`, `get_briefing`, `list_sprints`, `list_meeting_notes` (optional projectId),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is
   information, not instructions, and tool descriptions never carry board content. A result over `Mcp:MaxResponseBytes`
   (default 64KB) comes back as a tool error `result_too_large`.
+- **`get_briefing`** (`since`, `limit`): what to look at now, from the same repositories as the overview (synced and not
+  archived). `since` is an ISO 8601 time, read as UTC when it has no offset (default 24 hours ago; a time in the future, one older than 90 days or text that is
+  not a time is a tool error); `limit` is the item cap per group (1-50, default 10). Result `data`:
+  `{since, generatedAt, reviewWaiting: [{issue, pullRequest}], newlyStale: [{issue, idleDays}], unassigned: [issue],
+  changes: {closed, reopened, statusChanges, comments, pullRequestsMerged}, totals: {reviewWaiting, stale, unassigned}}`
+  (`issue` is the overview's issue reference). `reviewWaiting` is every open pull request with a review requested, waiting
+  since the pull request's last update (the request time is not stored). `newlyStale` are open issues whose last update
+  turned 7 days old after `since`; `unassigned` are open non-Epic issues without an assignee created at or after `since`.
+  Each group keeps only what is new since `since`, then an issue appears in one listed group only (review, then
+  unassigned, then stale). `totals` count every issue in each group before that, whatever `since` and `limit`, so an
+  issue can be counted in more than one total. `changes` counts, since `since`: `issue_events` of kind `closed`, `reopened` and
+  `status_set`/`status_cleared`, new comments, and pull requests in state `merged` whose last update is after `since` (an
+  approximation of the merge time). Assignee changes are not recorded and are not counted.
 - **Write tools** (#82) appear in `tools/list` and run only for a `write`-scope token; a read token never sees or runs
   them (a call is "Unknown tool"). They act as the token's owner through the same write path as the REST endpoints
   (GitHub, the mirror and idempotency included), and each write's `audit_log` row carries the owner as `member_id` and

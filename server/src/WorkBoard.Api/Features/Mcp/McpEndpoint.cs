@@ -141,9 +141,36 @@ public static class McpEndpoint
         JsonElement id, JsonElement root, AuthedClient client, TenantSessions sessions, GitHubAppOptions gh,
         McpOptions opt, IServiceProvider services, CancellationToken ct)
     {
+        var (result, tool, ok) = await RunToolAsync(id, root, client, sessions, gh, opt, services, ct);
+        if (tool is not null)
+            await RecordCallAsync(client, sessions, services, tool, ok, ct);
+        return result;
+    }
+
+    // One row per call of a known tool. A failure to record is logged and never changes the tool's answer.
+    private static async Task RecordCallAsync(
+        AuthedClient client, TenantSessions sessions, IServiceProvider services, string tool, bool ok, CancellationToken ct)
+    {
+        try
+        {
+            await sessions.RunAsync(client.TenantId, client.OwnerMemberId, s => s.ExecuteAsync(
+                "insert into mcp_tool_calls (tenant_id, client_id, tool, ok) values (@tenantId, @clientId, @tool, @ok)",
+                new { tenantId = client.TenantId, clientId = client.Id, tool, ok }), ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            services.GetService<ILoggerFactory>()?.CreateLogger("WorkBoard.Api.Features.Mcp.McpEndpoint")
+                .LogWarning(e, "Could not record an MCP tool call");
+        }
+    }
+
+    private static async Task<(IResult Result, string? Tool, bool Ok)> RunToolAsync(
+        JsonElement id, JsonElement root, AuthedClient client, TenantSessions sessions, GitHubAppOptions gh,
+        McpOptions opt, IServiceProvider services, CancellationToken ct)
+    {
         if (!root.TryGetProperty("params", out var pars) || pars.ValueKind != JsonValueKind.Object
             || !pars.TryGetProperty("name", out var nameEl) || nameEl.ValueKind != JsonValueKind.String)
-            return JsonRpc.Error(id, -32602, "Invalid params");
+            return (JsonRpc.Error(id, -32602, "Invalid params"), null, false);
         var name = nameEl.GetString()!;
         var args = pars.TryGetProperty("arguments", out var a) && a.ValueKind == JsonValueKind.Object ? a : default;
 
@@ -151,27 +178,28 @@ public static class McpEndpoint
         if (McpWriteTools.Names.Contains(name))
         {
             if (client.Scope != "write")
-                return JsonRpc.Error(id, -32602, "Unknown tool");
+                return (JsonRpc.Error(id, -32602, "Unknown tool"), null, false);
             try
             {
                 var resp = await McpWriteTools.RunAsync(name, args, services, client, ct);
-                return resp.StatusCode is >= 200 and < 300
+                var done = resp.StatusCode is >= 200 and < 300;
+                return (done
                     ? JsonRpc.Ok(id, ToolContent.Text(resp.Json ?? "{}"))
-                    : JsonRpc.Ok(id, ToolContent.Error(resp.Json ?? "{\"error\":\"failed\"}"));
+                    : JsonRpc.Ok(id, ToolContent.Error(resp.Json ?? "{\"error\":\"failed\"}")), name, done);
             }
             catch (ToolException e)
             {
-                return JsonRpc.Ok(id, ToolContent.Error(e.Message));
+                return (JsonRpc.Ok(id, ToolContent.Error(e.Message)), name, false);
             }
             catch (Exception)
             {
-                return JsonRpc.Error(id, -32603, "Internal error");
+                return (JsonRpc.Error(id, -32603, "Internal error"), name, false);
             }
         }
 
         var tool = McpTools.Find(name);
         if (tool is null)
-            return JsonRpc.Error(id, -32602, "Unknown tool");
+            return (JsonRpc.Error(id, -32602, "Unknown tool"), null, false);
 
         object? data;
         try
@@ -186,21 +214,21 @@ public static class McpEndpoint
         }
         catch (ToolException e)
         {
-            return JsonRpc.Ok(id, ToolContent.Error(e.Message));
+            return (JsonRpc.Ok(id, ToolContent.Error(e.Message)), name, false);
         }
         catch (Exception)
         {
             // Anything a tool throws that is not a ToolException (a bad argument reaching the DB, a query error) becomes
             // a JSON-RPC internal error, never a bare 500, and no detail leaks to the caller.
-            return JsonRpc.Error(id, -32603, "Internal error");
+            return (JsonRpc.Error(id, -32603, "Internal error"), name, false);
         }
 
         // Issue, PR, comment and note text is outside text; hand it over as data with a warning, never as instructions.
         // UnsafeRelaxedJsonEscaping keeps non-ASCII (Korean) as itself, so the size check reflects real length, not \uXXXX.
         var json = JsonSerializer.Serialize(new { warning = UntrustedWarning, data }, DataJson);
         if (Encoding.UTF8.GetByteCount(json) > opt.MaxResponseBytes)
-            return JsonRpc.Ok(id, ToolContent.Error("result_too_large: narrow the query (fewer items, a filter, or a smaller page)."));
-        return JsonRpc.Ok(id, ToolContent.Text(json));
+            return (JsonRpc.Ok(id, ToolContent.Error("result_too_large: narrow the query (fewer items, a filter, or a smaller page).")), name, false);
+        return (JsonRpc.Ok(id, ToolContent.Text(json)), name, true);
     }
 
     private static readonly JsonSerializerOptions DataJson =
