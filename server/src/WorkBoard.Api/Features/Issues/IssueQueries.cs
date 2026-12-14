@@ -138,9 +138,13 @@ public static class IssueQueries
 
         var ids = rows.Select(r => r.Id).ToArray();
         var assignees = (await s.QueryAsync<AssigneeRow>("""
-            select ia.issue_id, ia.github_user_id, m.github_login, m.display_name, m.avatar_url
+            select ia.issue_id, ia.github_user_id,
+                   coalesce(m.github_login, gu.login) as github_login,
+                   coalesce(m.display_name, gu.name) as display_name,
+                   coalesce(m.avatar_url, gu.avatar_url) as avatar_url
               from issue_assignees ia
               left join members m on m.github_user_id = ia.github_user_id
+              left join github_users gu on gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
              where ia.issue_id = any(@ids)
              order by ia.github_user_id
             """, new { ids })).ToLookup(a => a.IssueId);

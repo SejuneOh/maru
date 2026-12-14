@@ -25,32 +25,37 @@ internal static class McpTools
     public static readonly McpTool[] All =
     [
         new("list_issues",
-            "List board issues, newest activity first. Optional filters: status (comma list of todo,in_progress,in_review,done,cancelled), person (a GitHub login), label, stale (true for issues with no recent activity), doneWithinDays, limit.",
+            "List board issues, newest activity first. Optional filters: status (comma list of todo,in_progress,in_review,done,cancelled), person (a GitHub login), label, repository (a repository name, owner/name or UUID), project (a project name or UUID), stale (true for issues with no recent activity), doneWithinDays, limit.",
             Schema(new
             {
                 status = Str("Comma list of statuses: todo, in_progress, in_review, done, cancelled."),
                 person = Str("A GitHub login to filter assignees by."),
                 label = Str("A label name to filter by."),
+                repository = Str("Only issues of this repository: its name, owner/name or UUID (see list_repositories)."),
+                project = Str("Only issues of this project: its name or UUID."),
                 stale = Bool("Only issues with no recent activity."),
                 doneWithinDays = Int("How many days back a done issue still counts (default 14)."),
                 limit = Int("Maximum issues to return (1-200, default 50)."),
             }))
         {
-            RunAsync = (s, a, _) =>
+            RunAsync = async (s, a, _) =>
             {
                 var person = Get.Str(a, "person");
                 var label = Get.Str(a, "label");
                 var doneWithinDays = Get.Int(a, "doneWithinDays") ?? 14;
                 if (doneWithinDays is < 0 or > 365)
                     throw new ToolException("doneWithinDays must be between 0 and 365");
+                var repositoryId = await ResolveRepositoryAsync(s, Get.Str(a, "repository"));
+                var projectId = await ResolveProjectAsync(s, Get.Str(a, "project"));
                 var filter = new IssueFilter(
-                    ProjectId: null,
+                    ProjectId: projectId,
                     People: person is null ? null : [person],
                     DoneWithinDays: doneWithinDays,
                     Statuses: Split(Get.Str(a, "status")),
                     Stale: Get.Bool(a, "stale"),
-                    Labels: label is null ? null : [label]);
-                return Limited(IssueQueries.ListAsync(s, filter), Get.Int(a, "limit"));
+                    Labels: label is null ? null : [label],
+                    RepositoryId: repositoryId);
+                return await Limited(IssueQueries.ListAsync(s, filter), Get.Int(a, "limit"));
             },
         },
         new("get_issue",
@@ -110,13 +115,53 @@ internal static class McpTools
             Schema(new { }))
         {
             RunAsync = async (s, _, _) =>
-                await s.QueryAsync<RepoRow>("select id, name from repositories where sync_enabled order by name"),
+                await s.QueryAsync<RepoRow>("select id, name from repositories where sync_enabled and not archived order by name"),
         },
     ];
 
     public static readonly object[] List = All.Select(t => (object)new { name = t.Name, description = t.Description, inputSchema = t.InputSchema }).ToArray();
 
     public static McpTool? Find(string name) => Array.Find(All, t => t.Name == name);
+
+    // A UUID, a name or (repositories) owner/name; a name matches case-insensitively among the repositories the board shows.
+    private static async Task<Guid?> ResolveRepositoryAsync(TenantSession s, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        value = value.Trim();
+        var rows = await s.QueryAsync<RepoRow>(
+            """
+            select id, name from repositories
+             where sync_enabled and not archived
+               and (id::text = lower(@value) or lower(name) = lower(@value) or lower(full_name) = lower(@value))
+             order by name, id
+            """, new { value });
+        return rows.Count switch
+        {
+            0 => throw new ToolException($"repository not found: {value} (see list_repositories)"),
+            1 => rows[0].Id,
+            _ => throw new ToolException($"repository name is ambiguous: {value}; use owner/name or the UUID"),
+        };
+    }
+
+    private static async Task<Guid?> ResolveProjectAsync(TenantSession s, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        value = value.Trim();
+        var rows = await s.QueryAsync<RepoRow>(
+            """
+            select id, name from projects
+             where id::text = lower(@value) or lower(name) = lower(@value)
+             order by name, id
+            """, new { value });
+        return rows.Count switch
+        {
+            0 => throw new ToolException($"project not found: {value}"),
+            1 => rows[0].Id,
+            _ => throw new ToolException($"project name is ambiguous: {value}; use the UUID"),
+        };
+    }
 
     private static async Task<object?> Limited(Task<List<BoardIssue>> task, int? limit) =>
         (await task).Take(Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit)).ToList();

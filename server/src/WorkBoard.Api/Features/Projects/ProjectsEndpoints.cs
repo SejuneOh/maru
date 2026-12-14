@@ -27,7 +27,7 @@ public static class ProjectsEndpoints
                 await s.QueryAsync<ProjectRepoRow>("""
                     select pr.project_id, r.id as repository_id, r.name
                       from project_repositories pr
-                      join repositories r on r.id = pr.repository_id and r.sync_enabled
+                      join repositories r on r.id = pr.repository_id and r.sync_enabled and not r.archived
                      order by r.name
                     """)), ct);
 
@@ -66,7 +66,7 @@ public static class ProjectsEndpoints
         var repos = await s.QueryAsync<ProjectRepoRow>("""
             select pr.project_id, r.id as repository_id, r.name
               from project_repositories pr
-              join repositories r on r.id = pr.repository_id and r.sync_enabled
+              join repositories r on r.id = pr.repository_id and r.sync_enabled and not r.archived
              where pr.project_id = @id
              order by r.name
             """, new { id });
