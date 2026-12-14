@@ -96,6 +96,7 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 | POST | `/api/invitations/preview` | sign-in only, no membership needed | `InvitationPreview` |
 | POST | `/api/invitations/accept` | sign-in only, no membership needed | `JoinedTenant` |
 | GET | `/api/mcp-clients` | dev user | `McpClient[]`, the caller's own, newest first; `?all=true` (admin) lists the company's with each `owner` |
+| GET | `/api/mcp-clients/usage` | dev user | `McpClientUsage[]`: tool calls per day of the last 14 days for the tokens of `GET /api/mcp-clients` (`?all=true` for an admin) |
 | POST | `/api/mcp-clients` | dev user | `201 CreatedMcpClient`, see "AI tool tokens" |
 | DELETE | `/api/mcp-clients/{id}` | dev user | `204`, revokes own (or any in the company for an admin) |
 | POST | `/api/github/webhook` | HMAC signature | see "GitHub webhook" |
@@ -751,6 +752,11 @@ the `/mcp` endpoint that consumes them is #80.
 - `GET /api/mcp-clients` returns the caller's own tokens (`McpClient[]`, newest first, revoked and expired included so the
   screen can show state). An admin may pass `?all=true` for every token in the company, each with its `owner`
   (`{githubLogin, displayName}`); otherwise `owner` is null. The token itself is never returned here.
+- `GET /api/mcp-clients/usage` returns `McpClientUsage[]` = `[{clientId, days: [{date: "YYYY-MM-DD", calls}]}]` for the same
+  tokens as the list (the caller's own, or the company's with `?all=true` for an admin; revoked and expired included), newest
+  token first. `days` has exactly 14 entries, oldest first, ending with today in Asia/Seoul; a day without calls has
+  `calls: 0`. A call is a `tools/call` of a known tool (unknown tool names and a read token calling a write tool are not
+  recorded); a failed call counts too.
 - `DELETE /api/mcp-clients/{id}` revokes a token (`revoked_at`): `204`, or `404 not_found` (unknown, already revoked,
   another company's, or another member's when the caller is not an admin). An admin may revoke any token in the company.
 - When a member is removed (`DELETE /api/members/{id}`), their tokens are revoked in the same transaction.
@@ -768,6 +774,10 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   and its owner still in the company. Missing or bad token → `401` with `WWW-Authenticate: Bearer`. The token's company
   decides the tenant, and every tool call runs in an RLS session for it (no cross-company access). `last_used_at` is
   stamped (at most once a minute).
+- **Call records** (#253, migration 0033): each `tools/call` of a known tool adds a row to `mcp_tool_calls` (company, token,
+  tool, time, `ok`: false when the call answered a tool error or an internal error). A failure to write the row is logged
+  and never fails the call. Rows older than `Maintenance:McpToolCallRetentionDays` (default 90, never below 14) are deleted
+  by the periodic cleanup that also removes expired idempotency keys.
 - **Hardening**: the `Host` header must be in `Mcp:AllowedHosts` (default localhost only, so a DNS-rebinding host is
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.

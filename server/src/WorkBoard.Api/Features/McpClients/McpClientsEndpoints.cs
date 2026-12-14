@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using WorkBoard.Api.Features.Overview;
 using WorkBoard.Api.Infrastructure.Data;
 using WorkBoard.Api.Infrastructure.Identity;
 using WorkBoard.Api.Infrastructure.Writes;
@@ -14,6 +15,11 @@ public sealed record McpClient(
     DateTime? LastUsedAt, DateTime ExpiresAt, DateTime? RevokedAt, McpClientOwner? Owner);
 
 // The plaintext token is the only copy of the secret: shown once, null in a replay of the same Idempotency-Key.
+public sealed record McpUsageDay(string Date, int Calls);
+
+// One entry per listed token, with exactly UsageDays days, oldest first, today (Asia/Seoul) last; days without calls count 0.
+public sealed record McpClientUsage(Guid ClientId, IReadOnlyList<McpUsageDay> Days);
+
 public sealed record CreatedMcpClient(McpClient Client, string? Token);
 
 internal sealed record CreateMcpClientRequest(string? Name, string? Scope, int? ExpiresInDays);
@@ -29,6 +35,7 @@ public static class McpClients
     public const int MaxLifetimeDays = 90;
     public const int NameMaxLength = 80;
     public const int MaxActivePerMember = 20;
+    public const int UsageDays = 14;
     private const int MaxBodyBytes = 4096;
 
     public const string InvalidName = "invalid_name";
@@ -42,6 +49,7 @@ public static class McpClients
     public static void MapMcpClients(this RouteGroupBuilder api)
     {
         api.MapGet("/mcp-clients", ListAsync);
+        api.MapGet("/mcp-clients/usage", UsageAsync);
         api.MapPost("/mcp-clients", CreateAsync);
         api.MapDelete("/mcp-clients/{id:guid}", RevokeAsync);
     }
@@ -72,6 +80,39 @@ public static class McpClients
              order by c.created_at desc
             """, new { memberId }), ct);
         return Results.Ok(rows.Select(r => r.ToClient(withOwner: adminAll)).ToList());
+    }
+
+    // ---- usage ----
+
+    // Tool calls per day of the last 14 days (Asia/Seoul days) for the tokens ListAsync would return.
+    private static async Task<IResult> UsageAsync(bool? all, ICurrentUser user, TenantDb db, CancellationToken ct)
+    {
+        var adminAll = all == true && user.Identity.Member.Role == "admin";
+        var memberId = user.Identity.Member.Id;
+        var rows = await db.ReadAsync(s => s.QueryAsync<UsageRow>($"""
+            select c.id as client_id, d.day::date::text as day, count(k.id)::int as calls
+              from mcp_clients c
+              cross join generate_series(
+                     (now() at time zone '{OverviewQueries.TimeZone}')::date - (@days - 1),
+                     (now() at time zone '{OverviewQueries.TimeZone}')::date, interval '1 day') as d(day)
+              left join mcp_tool_calls k on k.client_id = c.id and k.tenant_id = c.tenant_id
+                   and (k.called_at at time zone '{OverviewQueries.TimeZone}')::date = d.day::date
+             where {(adminAll ? "true" : "c.owner_member_id = @memberId")}
+             group by c.id, c.created_at, d.day
+             order by c.created_at desc, c.id, d.day
+            """, new { memberId, days = UsageDays }), ct);
+        var usage = rows
+            .GroupBy(r => r.ClientId)
+            .Select(g => new McpClientUsage(g.Key, g.Select(r => new McpUsageDay(r.Day, r.Calls)).ToList()))
+            .ToList();
+        return Results.Ok(usage);
+    }
+
+    private sealed class UsageRow
+    {
+        public Guid ClientId { get; set; }
+        public string Day { get; set; } = "";
+        public int Calls { get; set; }
     }
 
     // ---- create ----

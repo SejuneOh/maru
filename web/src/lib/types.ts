@@ -60,6 +60,8 @@ export type McpClient = {
   revokedAt: string | null;
   owner: { githubLogin: string; displayName: string | null } | null;
 };
+/** `GET /api/mcp-clients/usage`: 14 days per token (oldest first, today in Asia/Seoul last), zero-filled. */
+export type McpClientUsage = { clientId: string; days: { date: string; calls: number }[] };
 export type CreatedMcpClient = { client: McpClient; token: string | null };
 
 export type InviteError =

@@ -4,7 +4,9 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Dapper;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Npgsql;
 using WorkBoard.Api.Tests.Fakes;
 
 namespace WorkBoard.Api.Tests;
@@ -246,6 +248,57 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
 
         Assert.True(isError);
         Assert.Contains(message, text);
+    }
+
+    private static Task<List<dynamic>> CallsAsync(TestTenant t) =>
+        t.QueryAsync("select tool, ok from mcp_tool_calls where tenant_id = @tid order by called_at, tool", new { tid = t.Id });
+
+    [DbFact]
+    public async Task Each_call_of_a_known_tool_is_recorded_with_its_outcome()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+
+        await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+        await ToolAsync(await RpcAsync(c, "tools/call", new { name = "get_issue", arguments = new { } }));
+        await RpcAsync(c, "tools/call", new { name = "no_such_tool", arguments = new { } });
+        await RpcAsync(c, "tools/list");
+
+        var calls = await CallsAsync(t);
+        Assert.Equal([("get_issue", false), ("list_repositories", true)],
+            calls.OrderBy(r => (string)r.tool, StringComparer.Ordinal).Select(r => ((string)r.tool, (bool)r.ok)).ToArray());
+    }
+
+    [DbFact]
+    public async Task A_failure_to_record_a_call_does_not_fail_the_call()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var c = Client(await SeedTokenAsync(t));
+        var fn = "reject_calls_" + t.Suffix;
+        await using (var admin = new NpgsqlConnection(Environment.GetEnvironmentVariable("ConnectionStrings__Migrate")))
+        {
+            await admin.OpenAsync();
+            await admin.ExecuteAsync($"""
+                create function {fn}() returns trigger language plpgsql as $$
+                begin
+                  if new.tenant_id = '{t.Id}' then raise exception 'recording is down'; end if;
+                  return new;
+                end $$;
+                create trigger {fn} before insert on mcp_tool_calls for each row execute function {fn}();
+                """);
+            try
+            {
+                var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+
+                Assert.False(isError, text);
+                Assert.Equal(JsonValueKind.Array, data.ValueKind);
+                Assert.Empty(await CallsAsync(t));
+            }
+            finally
+            {
+                await admin.ExecuteAsync($"drop trigger {fn} on mcp_tool_calls; drop function {fn}()");
+            }
+        }
     }
 
     [DbFact]
