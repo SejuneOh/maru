@@ -136,6 +136,23 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         Assert.Empty(await TitlesAsync(new { project = "Alpha", repository = "repo-b" }));
     }
 
+    [DbFact]
+    public async Task List_issues_person_filter_matches_a_non_member_login()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var repo = await t.AddRepoAsync("repo-a");
+        var outsiderId = TestTenant.NextId();
+        await t.ExecAsync("insert into github_users (tenant_id, github_user_id, login) values (@tid, @id, 'Outside-Mcp')", new { tid = t.Id, id = outsiderId });
+        await t.AddIssueAsync(repo, title: "theirs", assignee: outsiderId);
+        await t.AddIssueAsync(repo, title: "unassigned");
+        var c = Client(await SeedTokenAsync(t));
+
+        var (isError, data, text) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = new { person = "outside-mcp" } }));
+
+        Assert.False(isError, text);
+        Assert.Equal(["theirs"], data.EnumerateArray().Select(e => e.GetProperty("title").GetString()).ToArray());
+    }
+
     [DbTheory]
     [InlineData("repository", "no-such-repo", "repository not found")]
     [InlineData("project", "no-such-project", "project not found")]

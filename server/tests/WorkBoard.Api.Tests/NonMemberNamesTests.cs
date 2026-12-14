@@ -38,7 +38,7 @@ public class NonMemberNamesTests(WebApplicationFactory<Program> factory) : IClas
         var repo = await t.AddRepoAsync("r");
         var (login, userId) = await t.AddMemberAsync("mia");
         await t.ExecAsync(
-            "insert into github_users (tenant_id, github_user_id, login, name) values (@tid, @id, 'stale-login', 'Stale Name')",
+            "update github_users set login = 'stale-login', name = 'Stale Name' where tenant_id = @tid and github_user_id = @id",
             new { tid = t.Id, id = userId });
         await t.AddIssueAsync(repo, idle: TimeSpan.FromDays(10), assignee: userId);
 
@@ -89,5 +89,56 @@ public class NonMemberNamesTests(WebApplicationFactory<Program> factory) : IClas
         var list = await t.GetAsync("/api/issues");
 
         Assert.Equal("outside-assignee", list[0].GetProperty("assignees")[0].GetProperty("githubLogin").GetString());
+    }
+
+    [DbFact]
+    public async Task Person_filter_matches_a_non_member_login_ignoring_case_on_the_board_and_the_backlog()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var outsider = await AddGithubUserAsync(t, "Outside-Filter");
+        var (_, memberId) = await t.AddMemberAsync("mia");
+        await t.AddIssueAsync(repo, title: "theirs", assignee: outsider);
+        await t.AddIssueAsync(repo, title: "other", assignee: memberId);
+
+        var board = await t.GetAsync("/api/issues?person=outside-filter,nobody");
+        var backlog = await t.GetAsync("/api/backlog?person=OUTSIDE-FILTER");
+
+        Assert.Equal(["theirs"], board.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], backlog.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+    }
+
+    [DbFact]
+    public async Task Person_filter_still_matches_a_member_who_left()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var (login, userId) = await t.AddMemberAsync("gone");
+        await t.AddIssueAsync(repo, title: "theirs", assignee: userId);
+        await t.ExecAsync("update members set left_at = now() where tenant_id = @tid and github_login = @login", new { tid = t.Id, login });
+
+        var board = await t.GetAsync($"/api/issues?person={login}");
+
+        Assert.Equal(["theirs"], board.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+    }
+
+    [DbFact]
+    public async Task Person_filter_matches_both_the_member_login_and_the_renamed_github_login()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await t.AddRepoAsync("r");
+        var (oldLogin, userId) = await t.AddMemberAsync("renamed");
+        await t.ExecAsync(
+            "update github_users set login = 'brand-new-login' where tenant_id = @tid and github_user_id = @userId",
+            new { tid = t.Id, userId });
+        await t.AddIssueAsync(repo, title: "theirs", assignee: userId);
+
+        var byOld = await t.GetAsync($"/api/issues?person={oldLogin}");
+        var byNew = await t.GetAsync("/api/issues?person=brand-new-login");
+        var backlogOld = await t.GetAsync($"/api/backlog?person={oldLogin}");
+
+        Assert.Equal(["theirs"], byOld.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], byNew.EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["theirs"], backlogOld.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("title").GetString()).ToArray());
     }
 }
