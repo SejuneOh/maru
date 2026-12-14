@@ -110,7 +110,7 @@ internal static class McpTools
             Schema(new { }))
         {
             RunAsync = async (s, _, _) =>
-                await s.QueryAsync<RepoRow>("select id, name from repositories where sync_enabled order by name"),
+                await s.QueryAsync<RepoRow>("select id, name from repositories where sync_enabled and not archived order by name"),
         },
     ];
 

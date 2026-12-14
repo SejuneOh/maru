@@ -94,6 +94,24 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
     }
 
     [DbFact]
+    public async Task Archived_repositories_are_left_out_of_list_issues_and_list_repositories()
+    {
+        var t = await TestTenant.CreateAsync(_factory);
+        var live = await t.AddRepoAsync("live-repo");
+        var old = await t.AddRepoAsync("old-repo");
+        await t.AddIssueAsync(live, title: "live-issue");
+        await t.AddIssueAsync(old, title: "old-issue");
+        await t.ExecAsync("update repositories set archived = true where id = @old", new { old });
+        var c = Client(await SeedTokenAsync(t));
+
+        var (_, issues, _) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_issues", arguments = new { } }));
+        var (_, repos, _) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_repositories", arguments = new { } }));
+
+        Assert.Equal(["live-issue"], issues.EnumerateArray().Select(e => e.GetProperty("title").GetString()).ToArray());
+        Assert.Equal(["live-repo"], repos.EnumerateArray().Select(e => e.GetProperty("name").GetString()).ToArray());
+    }
+
+    [DbFact]
     public async Task No_token_or_a_bad_token_is_unauthorized()
     {
         var t = await TestTenant.CreateAsync(_factory);

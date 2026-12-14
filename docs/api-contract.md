@@ -293,6 +293,9 @@ project views no longer show them. Sprint carry-over reads `issue_status`, so it
 original sprint and the carry-over result returns their count as `hiddenCount`. Its undo guard and `sprint_daily` read
 `issue_status_all` (same status, no visibility rule), so hiding a repository never changes recorded scope. Selecting it again shows them again and the next run catches up from its last
 `last_synced_at`. Projects keep their links to deselected repositories, which the project views hide.
+An archived repository (`repositories.archived`: archived on GitHub, or set aside by the sync when another repository took its name) is
+hidden the same way (migration 0032), including from `GET /api/repositories` and the MCP `list_repositories`; the new-issue repository
+list still shows it, marked archived.
 Errors: `400 invalid_request`, `403 admin_only`, `404 not_found`, `409 credential_missing` (stored token missing or
 rejected by GitHub), `422 unknown_repository` (also `ids`), `422 unknown_team` (also `slugs`), `429 github_rate_limited`,
 `502 github_unavailable` (also a GitHub timeout). `audit_log` actions: `connection.org_import`, `connection.org_repositories_update`.
