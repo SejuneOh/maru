@@ -66,12 +66,13 @@ public static class OverviewQueries
               from (
                 select distinct on (i.id)
                        i.id as issue_id, p.number as pr_number, p.title as pr_title,
-                       am.github_login as author_login, p.github_updated_at as waiting_since
+                       coalesce(am.github_login, gu.login) as author_login, p.github_updated_at as waiting_since
                   from pull_requests p
                   join issue_pull_requests ipr on ipr.pull_request_id = p.id
                   join issues i on i.id = ipr.issue_id
                   join repositories r on r.id = i.repository_id and r.sync_enabled
                   left join members am on am.github_user_id = p.author_github_id
+                  left join github_users gu on gu.tenant_id = p.tenant_id and gu.github_user_id = p.author_github_id
                  where p.state = 'open' and p.review_requested and i.state = 'open'
                  order by i.id, p.github_updated_at, p.id
               ) w
@@ -147,9 +148,13 @@ public static class OverviewQueries
              where i.id = any(@ids)
             """, new { ids });
         var assignees = (await s.QueryAsync<AssigneeRow>("""
-            select ia.issue_id, ia.github_user_id, m.github_login, m.display_name, m.avatar_url
+            select ia.issue_id, ia.github_user_id,
+                   coalesce(m.github_login, gu.login) as github_login,
+                   coalesce(m.display_name, gu.name) as display_name,
+                   coalesce(m.avatar_url, gu.avatar_url) as avatar_url
               from issue_assignees ia
               left join members m on m.github_user_id = ia.github_user_id
+              left join github_users gu on gu.tenant_id = ia.tenant_id and gu.github_user_id = ia.github_user_id
              where ia.issue_id = any(@ids)
              order by ia.github_user_id
             """, new { ids })).ToLookup(a => a.IssueId);
@@ -323,7 +328,8 @@ public static class OverviewQueries
     {
         var rows = await s.QueryAsync<ActivityRow>("""
             select * from (
-              select 'comment' as kind, c.github_created_at as at, am.github_login as actor_login, am.display_name as actor_name, am.avatar_url as actor_avatar,
+              select 'comment' as kind, c.github_created_at as at, coalesce(am.github_login, gu.login) as actor_login,
+                     coalesce(am.display_name, gu.name) as actor_name, coalesce(am.avatar_url, gu.avatar_url) as actor_avatar,
                      i.id as issue_id, r.name as issue_repository, i.number as issue_number, i.title as issue_title,
                      null::text as pr_repository, null::int as pr_number, null::text as pr_title,
                      null::uuid as note_id, null::text as note_title, left(c.body, 80) as snippet
@@ -331,18 +337,20 @@ public static class OverviewQueries
                 join issues i on i.id = c.issue_id
                 join repositories r on r.id = i.repository_id and r.sync_enabled
                 left join members am on am.github_user_id = c.author_github_id
+                left join github_users gu on gu.tenant_id = c.tenant_id and gu.github_user_id = c.author_github_id
                where c.github_created_at >= now() - make_interval(days => @days)
               union all
               select case when p.state = 'merged' then 'pr_merged'
                           when p.review_requested then 'pr_review_requested'
                           else 'pr_opened' end,
-                     p.github_updated_at, am.github_login, am.display_name, am.avatar_url,
+                     p.github_updated_at, coalesce(am.github_login, gu.login), coalesce(am.display_name, gu.name), coalesce(am.avatar_url, gu.avatar_url),
                      null, null, null, null,
                      r.name, p.number, p.title,
                      null, null, null
                 from pull_requests p
                 join repositories r on r.id = p.repository_id and r.sync_enabled
                 left join members am on am.github_user_id = p.author_github_id
+                left join github_users gu on gu.tenant_id = p.tenant_id and gu.github_user_id = p.author_github_id
                where p.state in ('open', 'merged') and p.github_updated_at >= now() - make_interval(days => @days)
               union all
               select 'issue_closed', i.closed_at, null, null, null,
