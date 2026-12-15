@@ -540,8 +540,7 @@ A project the caller's tenant does not have is `404 not_found`. `today` and ever
 `GET /api/meeting-notes` accepts optional `projectId`. Sort: `heldAt` descending.
 
 Meeting note writes (UI word: 회의록). Board-only data: nothing is sent to GitHub. Every write (and
-`POST /api/meeting-action-items/{id}/issue` below) is `409 meetings_disabled` while the tenant has `meetingsEnabled` off;
-that check comes before any other. Every write accepts `Idempotency-Key`
+`POST /api/meeting-action-items/{id}/issue` below) is `409 meetings_disabled` while the tenant has `meetingsEnabled` off. Every write accepts `Idempotency-Key`
 (optional; the web sends one per request so a resend after a dropped connection is not applied twice) and runs in one
 transaction that also writes an `audit_log` row (`meeting_note.create`, `meeting_note.update`, `meeting_note.delete`;
 `before`/`after` hold title, date, project, decisions, attendee ids and action items, and only the length of the body).
