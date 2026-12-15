@@ -914,6 +914,8 @@ export const en: Dict = {
     unlinked: (n) => `${pl(n, "action item", "action items")} from meetings ${n === 1 ? "isn't" : "aren't"} linked to an issue yet.`,
     allLinked: "Every meeting action item is linked to an issue.",
     intro: "Action items from meetings are linked to issues and show up in the issue details.",
+    off: "Meeting notes are turned off for this company. An admin can turn them on in Settings to use this screen. Notes already written are kept.",
+    toSettings: "Go to Settings",
     allProjects: "Show meetings from all projects",
     empty: "No meeting notes.",
     noItems: "No action items",

@@ -1,3 +1,4 @@
+using WorkBoard.Api.Features.MeetingNotes;
 using WorkBoard.Api.Infrastructure.Data;
 
 namespace WorkBoard.Api.Features.Search;
@@ -55,7 +56,7 @@ public static class SearchEndpoints
              limit @limit
             """, param);
 
-        var notes = await s.QueryAsync<NoteRow>("""
+        List<NoteRow> notes = !await MeetingNotesEndpoints.EnabledAsync(s) ? [] : await s.QueryAsync<NoteRow>("""
             select n.id, n.title
               from meeting_notes n
              where position(lower(@term) in lower(n.title)) > 0

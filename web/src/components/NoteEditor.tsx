@@ -8,6 +8,7 @@ import { showMessage } from "@/lib/boardEdits";
 import { useFormat, useT } from "@/lib/i18n";
 import { setLeaveGuard } from "@/lib/leaveGuard";
 import { useMe } from "@/lib/me";
+import { useMeetingsOff } from "./MeetingsGate";
 import {
   type DraftOwner,
   type NoteDraft,
@@ -52,6 +53,7 @@ export async function confirmAndDelete(
   note: { id: string; title: string; actionItems: { issue: unknown }[] },
   nt: ReturnType<typeof useT>["notes"],
   owner: DraftOwner | null,
+  onMeetingsOff: () => void,
 ): Promise<boolean> {
   const linked = note.actionItems.filter((a) => a.issue).length;
   if (!window.confirm(nt.deleteConfirm(note.title, linked))) return false;
@@ -62,6 +64,10 @@ export async function confirmAndDelete(
     return true;
   } catch (e) {
     const code = e instanceof ApiError ? e.code : null;
+    if (code === "meetings_disabled") {
+      onMeetingsOff();
+      return false;
+    }
     if (code === "not_found") {
       if (owner) clearNoteDraft(owner, note.id);
       return true;
@@ -99,6 +105,9 @@ export function NoteEditor({
   const router = useRouter();
   const ids = useId();
   const me = useMe().data?.member;
+  const turnedOff = useMeetingsOff();
+  const turnedOffRef = useRef(turnedOff);
+  turnedOffRef.current = turnedOff;
   const members = useApi<Member[]>("/api/members");
   const projects = useApi<Project[]>("/api/projects");
 
@@ -261,7 +270,13 @@ export function NoteEditor({
       keepDraft();
     } catch (err) {
       const code = err instanceof ApiError ? err.code : null;
-      if (code === "conflict" && isCreated) {
+      if (code === "meetings_disabled") {
+        // The editor goes away with the off notice; the text stays on this device for when notes are back on.
+        attempt.current = null;
+        keepDraft();
+        setPhase("failed");
+        turnedOffRef.current();
+      } else if (code === "conflict" && isCreated) {
         attempt.current = null;
         setPhase("conflict");
         const lost = uncertain.current;
@@ -441,6 +456,7 @@ export function NoteEditor({
       { id: noteIdRef.current, title: formRef.current.title.trim() || nt.newNote, actionItems: items },
       nt,
       owner,
+      turnedOff,
     );
     if (!gone) return;
     markSaved(snapshotOf(formRef.current));

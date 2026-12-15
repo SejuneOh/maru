@@ -413,4 +413,28 @@ public class McpEndpointTests(WebApplicationFactory<Program> factory) : IClassFi
         Assert.True(isError);
         Assert.Contains("result_too_large", text);
     }
+
+    [DbFact]
+    public async Task List_meeting_notes_is_an_error_while_meetings_are_off()
+    {
+        await using var t = await TestTenant.CreateAsync(_factory);
+        await t.AddNoteAsync("mcp-note");
+        var c = Client(await SeedTokenAsync(t));
+        async Task<(bool IsError, JsonElement Data, string Text)> CallAsync() =>
+            await ToolAsync(await RpcAsync(c, "tools/call", new { name = "list_meeting_notes", arguments = new { } }));
+
+        await t.ExecAsync("update tenant_settings set meetings_enabled = false where tenant_id = @tid", new { tid = t.Id });
+        var (offError, _, offText) = await CallAsync();
+        var (_, search, _) = await ToolAsync(await RpcAsync(c, "tools/call", new { name = "search", arguments = new { query = "mcp-note" } }));
+
+        Assert.True(offError);
+        Assert.Contains("meeting notes are turned off", offText);
+        Assert.Equal(0, search.GetProperty("meetingNotes").GetArrayLength());
+
+        await t.ExecAsync("update tenant_settings set meetings_enabled = true where tenant_id = @tid", new { tid = t.Id });
+        var (onError, data, onText) = await CallAsync();
+
+        Assert.False(onError, onText);
+        Assert.Contains(data.EnumerateArray(), e => e.GetProperty("title").GetString() == "mcp-note");
+    }
 }

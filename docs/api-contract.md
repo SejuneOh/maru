@@ -148,9 +148,11 @@ first calls `select set_config('app.tenant_id', @tenantId, true)`. RLS policies 
 `meetingsEnabled`, `milestonesEnabled`, `peopleEnabled` as booleans; fields left out keep their value. Response `200` is
 the whole `TenantSettings` after the change. Errors: `403 admin_only`, `400 invalid_request` (not JSON, no known field,
 or a value that is not a boolean). The change and an audit row (`tenant_settings.update`, before and after) commit
-together; `Idempotency-Key` is honoured like other writes. The sections are only hidden in the web app: meeting
-notes, milestones and people data stay, and every API (`/api/meeting-notes`, `/api/milestones`, `/api/overview`)
-keeps answering as before. The advanced flags (`sprintsEnabled`, `sizeEnabled`, `priorityEnabled`) are not changed here.
+together; `Idempotency-Key` is honoured like other writes. No data is deleted, and the read APIs
+(`/api/meeting-notes`, `/api/milestones`, `/api/overview`) keep answering as before. Milestones and people are only
+hidden in the web app. With `meetingsEnabled` off, meeting note writes and `POST /api/meeting-action-items/{id}/issue`
+are `409 meetings_disabled`, `/api/search` (and the MCP `search` tool) leaves meeting notes out, and the MCP tool
+`list_meeting_notes` is a tool error; turning it back on restores all of them. The advanced flags (`sprintsEnabled`, `sizeEnabled`, `priorityEnabled`) are not changed here.
 
 `POST /api/tenants` creates a company for a signed-in person (bearer token, or `X-Dev-User` with a known
 login in Development) and makes them its `admin`. Body `{"name": "<string>"}`; the name is trimmed and must be
@@ -537,7 +539,8 @@ A project the caller's tenant does not have is `404 not_found`. `today` and ever
 
 `GET /api/meeting-notes` accepts optional `projectId`. Sort: `heldAt` descending.
 
-Meeting note writes (UI word: 회의록). Board-only data: nothing is sent to GitHub. Every write accepts `Idempotency-Key`
+Meeting note writes (UI word: 회의록). Board-only data: nothing is sent to GitHub. Every write (and
+`POST /api/meeting-action-items/{id}/issue` below) is `409 meetings_disabled` while the tenant has `meetingsEnabled` off. Every write accepts `Idempotency-Key`
 (optional; the web sends one per request so a resend after a dropped connection is not applied twice) and runs in one
 transaction that also writes an `audit_log` row (`meeting_note.create`, `meeting_note.update`, `meeting_note.delete`;
 `before`/`after` hold title, date, project, decisions, attendee ids and action items, and only the length of the body).
@@ -650,7 +653,8 @@ default 600). A new commit on the default branch gives a fresh read; a restart e
   a rate-limit 403 is `429 github_rate_limited`), `502 github_unavailable`.
 
 `GET /api/search` matches `q` (case-insensitive substring, min 2 chars) against issue titles,
-comment bodies and meeting note titles/bodies. Up to 20 results per group.
+comment bodies and meeting note titles/bodies. Up to 20 results per group. `meetingNotes` is empty while the tenant has
+`meetingsEnabled` off.
 
 `GET /api/overview` returns the whole overview screen in one response, computed per request inside the
 tenant transaction (no cache). Rules:
@@ -796,7 +800,7 @@ outside `/api` and its `CurrentMemberFilter`, so `X-Dev-User` is never honoured 
   refused with `403 forbidden_host`); a browser `Origin`, if sent, must be in `Mcp:AllowedOrigins` (default none,
   `403 forbidden_origin`). A per-token rate limit (`Mcp:RateLimitPerMinute`, default 120) returns `429`.
 - **Read tools**: `list_issues` (filters: status, person, label, repository, project, stale, doneWithinDays, limit; `repository` is a name, `owner/name` or UUID and `project` a name or UUID, matched case-insensitively, and an unknown or ambiguous value is a tool error), `get_issue` (by UUID),
-  `search` (text, ≥2 chars), `get_overview`, `get_briefing`, `list_sprints`, `list_meeting_notes` (optional projectId),
+  `search` (text, ≥2 chars), `get_overview`, `get_briefing`, `list_sprints`, `list_meeting_notes` (optional projectId; a tool error while `meetingsEnabled` is off),
   `list_repositories`. Each `tools/call` result is `{content: [{type:"text", text}], isError}`. The text is
   `{"warning": …, "data": …}`: issue, PR, comment and note text is returned under `data` with a warning that it is
   information, not instructions, and tool descriptions never carry board content. A result over `Mcp:MaxResponseBytes`
