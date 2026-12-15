@@ -17,6 +17,10 @@ public static class MeetingNotesEndpoints
     public const int ItemTextMaxLength = 500;
     internal const int MaxBodyBytes = 512 * 1024;
 
+    // On when the tenant has no settings row, matching the column default.
+    public static async Task<bool> EnabledAsync(TenantSession s) =>
+        await s.QuerySingleOrDefaultAsync<bool?>("select meetings_enabled from tenant_settings") ?? true;
+
     public static void MapMeetingNotes(this RouteGroupBuilder api)
     {
         api.MapGet("/meeting-notes", async (Guid? projectId, TenantDb db, CancellationToken ct) =>

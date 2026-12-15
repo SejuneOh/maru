@@ -8,6 +8,7 @@ import { Card, Kbd, PageHeader, StatusBadge } from "@/components/ui";
 import { ROW_ATTR } from "@/components/useShortcuts";
 import { useApi } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { useSettings } from "@/lib/me";
 import type { SearchResult } from "@/lib/types";
 
 const rowClass =
@@ -19,6 +20,7 @@ export default function SearchPage() {
   const { open } = useIssuePanel();
   const t = useT();
   const sr = t.search;
+  const meetingsOn = useSettings().meetingsEnabled;
   const result = useApi<SearchResult>(q.length >= 2 ? `/api/search?q=${encodeURIComponent(q)}` : null);
 
   if (q.length < 2)
@@ -73,15 +75,17 @@ export default function SearchPage() {
             ))}
           </Group>
 
-          <Group title={sr.notes} count={r.meetingNotes.length}>
-            {r.meetingNotes.map((n) => (
-              <li key={n.id} className="relative after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden">
-                <Link href={`/notes/view?id=${n.id}`} {...row} className={rowClass}>
-                  <span className="truncate font-medium">{n.title}</span>
-                </Link>
-              </li>
-            ))}
-          </Group>
+          {meetingsOn && (
+            <Group title={sr.notes} count={r.meetingNotes.length}>
+              {r.meetingNotes.map((n) => (
+                <li key={n.id} className="relative after:absolute after:inset-x-5 after:top-0 after:h-px after:bg-rule first:after:hidden">
+                  <Link href={`/notes/view?id=${n.id}`} {...row} className={rowClass}>
+                    <span className="truncate font-medium">{n.title}</span>
+                  </Link>
+                </li>
+              ))}
+            </Group>
+          )}
         </>
       )}
     </div>

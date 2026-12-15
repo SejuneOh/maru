@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { ErrorBox, Loading } from "@/components/Feedback";
 import { ActionItemList } from "@/components/ActionItemList";
+import { MeetingsGate, useMeetingsOff } from "@/components/MeetingsGate";
 import { NoteEditor, canDelete, confirmAndDelete } from "@/components/NoteEditor";
 import { Card, PageHeader } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -17,8 +18,11 @@ export default function MeetingNotePage() {
   const params = useSearchParams();
   const id = params.get("id");
   const isNew = params.get("new") === "1";
-  if (isNew || (id && params.get("edit") === "1")) return <EditScreen id={isNew ? null : id} />;
-  return <ReadScreen id={id} />;
+  return (
+    <MeetingsGate>
+      {isNew || (id && params.get("edit") === "1") ? <EditScreen id={isNew ? null : id} /> : <ReadScreen id={id} />}
+    </MeetingsGate>
+  );
 }
 
 /**
@@ -54,6 +58,7 @@ function ReadScreen({ id }: { id: string | null }) {
   const fmt = useFormat();
   const meData = useMe().data;
   const me = meData?.member;
+  const turnedOff = useMeetingsOff();
   const note = useApi<MeetingNote>(id ? `/api/meeting-notes/${id}` : null);
   const [deleting, setDeleting] = useState(false);
 
@@ -64,7 +69,7 @@ function ReadScreen({ id }: { id: string | null }) {
 
   const remove = async () => {
     setDeleting(true);
-    const gone = await confirmAndDelete(n, nt, meData ? { tenantId: meData.tenant.id, memberId: meData.member.id } : null);
+    const gone = await confirmAndDelete(n, nt, meData ? { tenantId: meData.tenant.id, memberId: meData.member.id } : null, turnedOff);
     setDeleting(false);
     if (gone) router.push("/notes");
   };

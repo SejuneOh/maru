@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WorkBoard.Api.Features.Issues;
+using WorkBoard.Api.Features.MeetingNotes;
 using WorkBoard.Api.Features.Overview;
 using WorkBoard.Api.Features.Search;
 using WorkBoard.Api.Features.Sprints;
@@ -83,7 +84,7 @@ internal static class McpTools
             },
         },
         new("search",
-            "Search issues, comments and meeting notes by text (minimum 2 characters).",
+            "Search issues, comments and meeting notes by text (minimum 2 characters). Meeting notes are left out when they are off for the company.",
             Schema(new { query = Str("The text to search for (at least 2 characters).") }))
         {
             RunAsync = async (s, a, _) =>
@@ -133,11 +134,13 @@ internal static class McpTools
             RunAsync = async (s, _, _) => await SprintQueries.ListAsync(s),
         },
         new("list_meeting_notes",
-            "Meeting notes, newest first, with their project and how many action items each has. Optional projectId filter.",
+            "Meeting notes, newest first, with their project and how many action items each has. Optional projectId filter. An error when meeting notes are off for the company.",
             Schema(new { projectId = Str("Only notes of this project UUID.") }))
         {
             RunAsync = async (s, a, _) =>
             {
+                if (!await MeetingNotesEndpoints.EnabledAsync(s))
+                    throw new ToolException("meeting notes are turned off for this company");
                 var projectId = Get.Guid(a, "projectId");
                 return await s.QueryAsync<NoteSummary>("""
                     select n.id, n.title, n.held_at as HeldAt, p.name as ProjectName,

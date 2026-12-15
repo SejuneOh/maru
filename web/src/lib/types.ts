@@ -610,6 +610,7 @@ export type MeetingNoteWriteError =
   | "conflict"
   | "action_item_linked"
   | "id_taken"
+  | "meetings_disabled"
   | "idempotency_key_reused";
 
 export type OverviewIssueRef = {

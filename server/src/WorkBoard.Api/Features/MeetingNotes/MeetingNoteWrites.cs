@@ -8,6 +8,7 @@ namespace WorkBoard.Api.Features.MeetingNotes;
 // decisions, action items and the audit row commit together. Non-2xx results are returned before anything is written.
 public sealed class MeetingNoteWrites(ICurrentUser user, IAuditLog audit)
 {
+    public const string MeetingsDisabled = "meetings_disabled";
     public const string ActionItemLinked = "action_item_linked";
     public const string IdTaken = "id_taken";
 
@@ -23,6 +24,8 @@ public sealed class MeetingNoteWrites(ICurrentUser user, IAuditLog audit)
 
     private static WriteResult Error(int status, string code) => new(status, new ErrorBody(code));
 
+    public static WriteResult Disabled() => Error(StatusCodes.Status409Conflict, MeetingsDisabled);
+
     private static WriteResult Invalid() => Error(StatusCodes.Status400BadRequest, ApiErrors.InvalidRequest);
 
     private static string? Iso(DateOnly? date) => date?.ToString("yyyy-MM-dd");
@@ -30,6 +33,8 @@ public sealed class MeetingNoteWrites(ICurrentUser user, IAuditLog audit)
     // With a client-chosen id, a repeat (even with a newer body) returns the note as stored, 200 instead of 201.
     public async Task<WriteResult> CreateAsync(TenantSession s, MeetingNoteValues v, Guid? wantedId)
     {
+        if (!await MeetingNotesEndpoints.EnabledAsync(s))
+            return Disabled();
         if (wantedId is { } wanted && await ExistingAsync(s, wanted) is { } existing)
             return existing;
         if (!await ReferencesExistAsync(s, v, null))
@@ -58,6 +63,8 @@ public sealed class MeetingNoteWrites(ICurrentUser user, IAuditLog audit)
 
     public async Task<WriteResult> UpdateAsync(TenantSession s, Guid id, MeetingNoteValues v, DateTimeOffset expectedUpdatedAt)
     {
+        if (!await MeetingNotesEndpoints.EnabledAsync(s))
+            return Disabled();
         var head = await LockAsync(s, id);
         if (head is null)
             return Error(StatusCodes.Status404NotFound, ApiErrors.NotFound);
@@ -116,6 +123,8 @@ public sealed class MeetingNoteWrites(ICurrentUser user, IAuditLog audit)
 
     public async Task<WriteResult> DeleteAsync(TenantSession s, Guid id)
     {
+        if (!await MeetingNotesEndpoints.EnabledAsync(s))
+            return Disabled();
         var head = await LockAsync(s, id);
         if (head is null)
             return Error(StatusCodes.Status404NotFound, ApiErrors.NotFound);

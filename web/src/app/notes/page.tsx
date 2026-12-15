@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Empty, ErrorBox, Loading } from "@/components/Feedback";
+import { MeetingsGate } from "@/components/MeetingsGate";
 import { Flag, PageHeader } from "@/components/ui";
 import { ROW_ATTR } from "@/components/useShortcuts";
 import { useApi } from "@/lib/api";
@@ -10,6 +11,14 @@ import { useFormat, useT } from "@/lib/i18n";
 import type { MeetingNoteSummary } from "@/lib/types";
 
 export default function MeetingNotesPage() {
+  return (
+    <MeetingsGate>
+      <NoteList />
+    </MeetingsGate>
+  );
+}
+
+function NoteList() {
   const projectId = useSearchParams().get("project");
   const t = useT();
   const nt = t.notes;
