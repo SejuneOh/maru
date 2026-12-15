@@ -13,6 +13,7 @@ import { showMessage } from "@/lib/boardEdits";
 import { useFormat, useT } from "@/lib/i18n";
 import type { MeetingActionItem, MeetingNote, NewIssueOptions, Project } from "@/lib/types";
 import { readLastRepo, writeLastRepo } from "./NewIssueForm";
+import { useMeetingsOff } from "./MeetingsGate";
 import { useIssuePanel } from "./useIssuePanel";
 import { Avatar, Card, Flag, StatusBadge } from "./ui";
 
@@ -65,6 +66,7 @@ export function ActionItemList({ note, className = "" }: { note: MeetingNote; cl
   const fmt = useFormat();
   const ids = useId();
   const { open } = useIssuePanel();
+  const turnedOff = useMeetingsOff();
   const options = useApi<NewIssueOptions>(NEW_ISSUE_OPTIONS_PATH);
   const projects = useApi<Project[]>(note.project ? "/api/projects" : null);
 
@@ -75,6 +77,8 @@ export function ActionItemList({ note, className = "" }: { note: MeetingNote; cl
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
+  /** Set by a 409 `meetings_disabled`: the rest of a picked batch is not sent. */
+  const off = useRef(false);
 
   useEffect(() => setItems(note.actionItems), [note]);
   useEffect(() => {
@@ -132,6 +136,12 @@ export function ActionItemList({ note, className = "" }: { note: MeetingNote; cl
       }
       return true;
     } catch (e) {
+      if (e instanceof ApiError && e.code === "meetings_disabled") {
+        setRow(item.id, null);
+        off.current = true;
+        turnedOff();
+        return false;
+      }
       setRow(item.id, { kind: "failed", ...failureOf(e, t.newIssue.errors, ti.earlierRepository, sent) });
       return false;
     }
@@ -159,7 +169,7 @@ export function ActionItemList({ note, className = "" }: { note: MeetingNote; cl
     if (queue.length === 0) return;
     running.current = true;
     let ok = 0;
-    for (let i = 0; i < queue.length; i++) {
+    for (let i = 0; i < queue.length && !off.current; i++) {
       setProgress({ done: i + 1, total: queue.length });
       const sent = retryOf(queue[i]);
       if (sent && (await make(queue[i], sent))) {
@@ -168,7 +178,7 @@ export function ActionItemList({ note, className = "" }: { note: MeetingNote; cl
       }
     }
     running.current = false;
-    if (!mounted.current) return;
+    if (!mounted.current || off.current) return;
     setProgress(null);
     showMessage(
       ok === queue.length

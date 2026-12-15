@@ -10,6 +10,7 @@ import { ProjectManager } from "@/components/ProjectManager";
 import { StatusColumns } from "@/components/StatusColumns";
 import { PageHeader, ProgressBar, SectionHead, progressLine } from "@/components/ui";
 import { useApi } from "@/lib/api";
+import { useSettings } from "@/lib/me";
 import { useEditedIssues } from "@/lib/boardEdits";
 import { NO_FILTERS, applyFilters, hasFilters, issuesQuery, readFilters } from "@/lib/filters";
 import { useFormat, useT } from "@/lib/i18n";
@@ -29,6 +30,7 @@ function countByStatus(issues: BoardIssue[]): StatusCounts {
 }
 
 export default function ProjectsBoardPage() {
+  const settings = useSettings();
   const router = useRouter();
   const t = useT();
   const pt = t.projects;
@@ -181,7 +183,7 @@ export default function ProjectsBoardPage() {
                 ) : weekly.error ? (
                   <p className="mt-3 border-t border-rule pt-2.5 text-small text-muted">{pt.weeklyError}</p>
                 ) : null}
-                {recentNotes.length > 0 && (
+                {settings.meetingsEnabled && recentNotes.length > 0 && (
                   <ul className="mt-3 border-t border-rule pt-2.5 text-small text-muted">
                     {recentNotes.map((n) => (
                       <li key={n.id} className="truncate">
@@ -202,7 +204,7 @@ export default function ProjectsBoardPage() {
             hint={selected ? pt.project : pt.filter}
             title={selected ? selected.name : t.board.matching}
             action={
-              selected && (
+              selected && settings.meetingsEnabled && (
                 <Link href={`/notes?project=${selected.id}`} className="link text-ink-soft">
                   {pt.notesLink}
                 </Link>

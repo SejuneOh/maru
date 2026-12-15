@@ -82,6 +82,8 @@ public sealed class ActionItemIssues(
     public async Task<IResult> CreateAsync(
         Guid id, Guid repositoryId, string key, string requestHash, string? origin, ILogger log, CancellationToken ct)
     {
+        if (!await db.ReadAsync(MeetingNotesEndpoints.EnabledAsync, ct))
+            return Json(MeetingNoteWrites.Disabled());
         var item = await db.ReadAsync(s => LoadAsync(s, id, forUpdate: false), ct);
         if (item is null)
             return ApiErrors.NotFoundResult();
@@ -152,6 +154,8 @@ public sealed class ActionItemIssues(
     // run before creating.
     private async Task<object> ClaimAsync(TenantSession s, Guid id, string key, Guid repositoryId)
     {
+        if (!await MeetingNotesEndpoints.EnabledAsync(s))
+            return MeetingNoteWrites.Disabled();
         var item = await LoadAsync(s, id, forUpdate: true);
         if (item is null)
             return new WriteResult(StatusCodes.Status404NotFound, new ErrorBody(ApiErrors.NotFound));

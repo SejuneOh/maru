@@ -9,7 +9,8 @@ namespace WorkBoard.Api.Features.Me;
 /// <summary>Null fields are left as they are.</summary>
 public sealed record UpdateSettingsRequest(bool? MeetingsEnabled, bool? MilestonesEnabled, bool? PeopleEnabled);
 
-// Screen toggles. Turning one off only hides that part of the web app; its data and API stay as they are.
+// Screen toggles. Turning one off deletes no data and leaves the read APIs as they are. Milestones and people are only
+// hidden in the web app; meeting notes also refuse writes (MeetingNoteWrites.MeetingsDisabled) and leave search and MCP.
 public static class SettingsEndpoints
 {
     private const int MaxBodyBytes = 4 * 1024;

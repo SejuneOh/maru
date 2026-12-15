@@ -584,4 +584,28 @@ public class ActionItemIssueTests(WebApplicationFactory<Program> factory) : ICla
         var (removed, _) = await RemoveAllAsync(read.GetProperty("updatedAt").GetString()!);
         Assert.Equal(HttpStatusCode.OK, removed);
     }
+
+    [DbFact]
+    public async Task Turned_off_meetings_refuse_to_create_an_issue_from_an_item()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var repo = await ConnectedRepoAsync(t);
+        var (_, item) = await ItemAsync(t);
+        await t.ExecAsync("update tenant_settings set meetings_enabled = false where tenant_id = @tid", new { tid = t.Id });
+        var writer = new FakeWriter();
+        using var client = Client(writer);
+
+        var (status, body) = await PostAsync(client, t, item, new { repositoryId = repo }, "off");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal("meetings_disabled", Error(body));
+        Assert.Equal(0, writer.Calls);
+        Assert.Null(await LinkedIssueAsync(t, item));
+
+        await t.ExecAsync("update tenant_settings set meetings_enabled = true where tenant_id = @tid", new { tid = t.Id });
+        var (on, _) = await PostAsync(client, t, item, new { repositoryId = repo }, "on");
+
+        Assert.Equal(HttpStatusCode.Created, on);
+        Assert.NotNull(await LinkedIssueAsync(t, item));
+    }
 }

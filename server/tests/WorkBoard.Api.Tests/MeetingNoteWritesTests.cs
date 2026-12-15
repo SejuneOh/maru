@@ -349,4 +349,39 @@ public class MeetingNoteWritesTests(WebApplicationFactory<Program> factory) : IC
         Assert.Equal(["mine"], ItemTexts(read));
         Assert.Equal(["far"], ItemTexts(await outside.GetAsync($"/api/meeting-notes/{foreignNote.GetProperty("id").GetGuid()}")));
     }
+
+    [DbFact]
+    public async Task Turned_off_meetings_refuse_writes_and_leave_search_but_keep_reads()
+    {
+        await using var t = await TestTenant.CreateAsync(factory);
+        var me = await MemberIdAsync(t, t.ViewerLogin);
+        var (_, created) = await SendAsync(t.ViewerLogin, HttpMethod.Post, "/api/meeting-notes",
+            Body("toggle-note", [me], [new { text = "할 일" }]));
+        var id = created.GetProperty("id").GetGuid();
+        var expected = created.GetProperty("updatedAt").GetString();
+        Task SetAsync(bool on) =>
+            t.ExecAsync("update tenant_settings set meetings_enabled = @on where tenant_id = @tid", new { on, tid = t.Id });
+
+        await SetAsync(false);
+
+        var create = await SendAsync(t.ViewerLogin, HttpMethod.Post, "/api/meeting-notes", Body("new", [me], []));
+        var update = await SendAsync(t.ViewerLogin, HttpMethod.Patch, $"/api/meeting-notes/{id}", Body("changed", [me], [], expected: expected));
+        var delete = await SendAsync(t.ViewerLogin, HttpMethod.Delete, $"/api/meeting-notes/{id}");
+        foreach (var (status, body) in new[] { create, update, delete })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, status);
+            Assert.Equal("meetings_disabled", body.GetProperty("error").GetString());
+        }
+        Assert.Equal(1, await CountAsync(t, "select count(*)::int from meeting_notes where tenant_id = @tid"));
+        Assert.Equal("toggle-note", (await t.GetAsync($"/api/meeting-notes/{id}")).GetProperty("title").GetString());
+        Assert.Equal(1, (await t.GetAsync("/api/meeting-notes")).GetArrayLength());
+        Assert.Equal(0, (await t.GetAsync("/api/search?q=toggle-note")).GetProperty("meetingNotes").GetArrayLength());
+
+        await SetAsync(true);
+
+        Assert.Equal(1, (await t.GetAsync("/api/search?q=toggle-note")).GetProperty("meetingNotes").GetArrayLength());
+        var again = await SendAsync(t.ViewerLogin, HttpMethod.Patch, $"/api/meeting-notes/{id}", Body("changed", [me], [], expected: expected));
+        Assert.Equal(HttpStatusCode.OK, again.Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(t.ViewerLogin, HttpMethod.Delete, $"/api/meeting-notes/{id}")).Status);
+    }
 }

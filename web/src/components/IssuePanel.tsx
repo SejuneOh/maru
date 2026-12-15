@@ -418,22 +418,24 @@ export function IssuePanel() {
                 ))}
               </Section>
 
-              <Section title={p.meetings} count={shown.meetingNotes.length} hideWhenEmpty>
-                {shown.meetingNotes.map((n) => (
-                  <li key={n.id} className="py-2 text-ui">
-                    <Link href={`/notes/view?id=${n.id}`} className="link">
-                      {n.title}
-                    </Link>{" "}
-                    <span className="text-small text-muted">{fmt.date(n.heldAt)}</span>
-                  </li>
-                ))}
-              </Section>
+              {settings.meetingsEnabled && (
+                <Section title={p.meetings} count={shown.meetingNotes.length} hideWhenEmpty>
+                  {shown.meetingNotes.map((n) => (
+                    <li key={n.id} className="py-2 text-ui">
+                      <Link href={`/notes/view?id=${n.id}`} className="link">
+                        {n.title}
+                      </Link>{" "}
+                      <span className="text-small text-muted">{fmt.date(n.heldAt)}</span>
+                    </li>
+                  ))}
+                </Section>
+              )}
 
               {(() => {
                 const empty = [
                   shown.pullRequests.length === 0 ? p.pullRequests : null,
                   shown.children.length === 0 ? p.children : null,
-                  shown.meetingNotes.length === 0 ? p.meetings : null,
+                  settings.meetingsEnabled && shown.meetingNotes.length === 0 ? p.meetings : null,
                 ].filter((x): x is string => x !== null);
                 return empty.length > 0 ? (
                   <p className="text-small text-muted">{empty.map((x) => `${x} ${t.common.none}`).join(" · ")}</p>
